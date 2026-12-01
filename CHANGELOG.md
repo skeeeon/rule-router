@@ -369,6 +369,7 @@
 - Signature verification
 - Rule-cli utility
 
+[0.25.1]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.1
 [0.25.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.0
 [0.24.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.24.0
 [0.23.2]: https://github.com/skeeeon/rule-router/releases/tag/v0.23.2
