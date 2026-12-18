@@ -40,6 +40,9 @@
   action:
     nats:
       subject: "access.{@query.site}.{device_id}.identified"
+      # The sender's user_name is not forwarded: a person goes on the bus by
+      # id, and the application that owns the person supplies the name.
+      #
       # Quote every field the sender may omit. An unresolved variable renders
       # as an empty string, so an unquoted "cardValue": {card_value} would
       # produce invalid JSON on a request that leaves the field out. Only
@@ -49,7 +52,6 @@
           "site": "{@query.site}",
           "deviceId": {device_id},
           "userId": {user_id},
-          "userName": "{user_name}",
           "confidence": "{confidence}",
           "cardValue": "{card_value}",
           "qrcodeValue": "{qrcode_value}",

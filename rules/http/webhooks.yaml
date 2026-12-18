@@ -151,6 +151,10 @@
 # Quote optional fields in templates: an unresolved variable renders empty, so
 # "card": {card_value} would produce invalid JSON when the field is omitted.
 #
+# The reader also sends the person's name, and the rule does not forward it:
+# a person goes on the bus by id, and the application that owns the person
+# gives the name to whoever reads the event (ADR 0010 rule 7 in platform-docs).
+#
 #   curl -X POST http://localhost:8080/devices/identified \
 #     -H 'Content-Type: application/x-www-form-urlencoded' \
 #     -d 'device_id=9876&user_id=42&user_name=Neal+Caffrey&confidence=93'
@@ -171,7 +175,6 @@
         {
           "deviceId": "{device_id}",
           "userId": "{user_id}",
-          "userName": "{user_name}",
           "confidence": "{confidence}",
           "cardValue": "{card_value}",
           "receivedAt": "{@timestamp()}"
