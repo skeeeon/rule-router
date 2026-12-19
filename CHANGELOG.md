@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-19
+
 ### Improvements
 - **`code`, the instance's Thing code on Stone-Age.io** (optional; `RR_CODE` too). Service discovery carries it as metadata `code`, the key the platform's console joins a running service to its Thing on, as the platform's own services do. A code that is not letters, digits, dashes and underscores fails at load. The three example configs show it, commented out.
 - **The face reader examples no longer forward the person's name.** The form-encoded webhook in `rules/http/webhooks.yaml` and the `http-form-webhook` template publish `userId` and drop `userName`, although the reader still sends it. A person goes on the bus by id, and the application that owns the person supplies the name to whoever reads the event (ADR 0010 rule 7 in platform-docs).
@@ -373,6 +375,7 @@
 - Signature verification
 - Rule-cli utility
 
+[0.26.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.26.0
 [0.25.1]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.1
 [0.25.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.0
 [0.24.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.24.0
