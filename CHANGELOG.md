@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Improvements
+- **`code`, the instance's Thing code on Stone-Age.io** (optional; `RR_CODE` too). Service discovery carries it as metadata `code`, the key the platform's console joins a running service to its Thing on, as the platform's own services do. A code that is not letters, digits, dashes and underscores fails at load. The three example configs show it, commented out.
 - **The face reader examples no longer forward the person's name.** The form-encoded webhook in `rules/http/webhooks.yaml` and the `http-form-webhook` template publish `userId` and drop `userName`, although the reader still sends it. A person goes on the bus by id, and the application that owns the person supplies the name to whoever reads the event (ADR 0010 rule 7 in platform-docs).
 
 ## [0.25.1] - 2026-11-30

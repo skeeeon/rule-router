@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -183,6 +184,12 @@ type FeaturesConfig struct {
 
 // Config represents the unified configuration for rule-router
 type Config struct {
+	// Code is this instance's Thing code on Stone-Age.io. When set, service
+	// discovery carries it as metadata "code", the key the console joins a
+	// running service to its Thing on. Optional: off the platform there is no
+	// Thing. RR_CODE sets it too.
+	Code string `json:"code,omitempty" yaml:"code,omitempty" mapstructure:"code"`
+
 	Features FeaturesConfig `json:"features,omitempty" yaml:"features,omitempty" mapstructure:"features"`
 	NATS     NATSConfig     `json:"nats" yaml:"nats" mapstructure:"nats"`
 	HTTP     HTTPConfig     `json:"http,omitempty" yaml:"http,omitempty" mapstructure:"http"`
@@ -365,6 +372,7 @@ func Load(path string) (*Config, error) {
 	// keys we document as env-overridable so they work even with no value in the
 	// file (credentials, feature flags, etc.).
 	for _, key := range []string{
+		"code",
 		"features.router", "features.gateway", "features.scheduler",
 		"nats.urls", "nats.username", "nats.password", "nats.token",
 		"nats.consumers.workerCount", "nats.consumers.fetchBatchSize", "nats.consumers.maxAckPending",
@@ -593,7 +601,14 @@ func setDefaults(cfg *Config) {
 }
 
 // validateConfig validates the configuration
+// codePattern is a Thing code: one NATS subject token, as the platform allows.
+var codePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 func validateConfig(cfg *Config) error {
+	if cfg.Code != "" && !codePattern.MatchString(cfg.Code) {
+		return fmt.Errorf("code %q must contain only letters, digits, dashes and underscores", cfg.Code)
+	}
+
 	// NATS validation
 	if len(cfg.NATS.URLs) == 0 {
 		return errors.New("at least one NATS URL must be specified")

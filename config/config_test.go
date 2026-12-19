@@ -794,3 +794,54 @@ func TestValidateKVBuckets(t *testing.T) {
 		})
 	}
 }
+
+// code comes from the file or from RR_CODE alone, and a code that is not one
+// subject token is refused at load.
+func TestLoadCode(t *testing.T) {
+	tests := []struct {
+		name, yaml string
+		env        map[string]string
+		want       string
+		wantErr    bool
+	}{
+		{name: "unset", yaml: "logging:\n  level: info\n", want: ""},
+		{name: "from the file", yaml: "code: RR-01\n", want: "RR-01"},
+		{name: "by env var alone", yaml: "logging:\n  level: info\n", env: map[string]string{"RR_CODE": "RR-02"}, want: "RR-02"},
+		{name: "env var wins", yaml: "code: RR-01\n", env: map[string]string{"RR_CODE": "RR-02"}, want: "RR-02"},
+		{name: "a dot is refused", yaml: "code: rr.01\n", wantErr: true},
+		{name: "a wildcard is refused", yaml: "code: \"*\"\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(cfgPath, []byte(tt.yaml), 0644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(cfgPath)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("Load() accepted code, got %q", cfg.Code)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			if cfg.Code != tt.want {
+				t.Errorf("code = %q, want %q", cfg.Code, tt.want)
+			}
+		})
+	}
+}
+
+// The shipped examples still load with the commented code key in them.
+func TestExampleConfigsLoad(t *testing.T) {
+	for _, name := range []string{"rule-router.yaml", "http-gateway.yaml", "rule-scheduler.yaml"} {
+		if _, err := Load(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

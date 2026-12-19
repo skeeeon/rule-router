@@ -2,6 +2,11 @@
 # Single binary with selectable features: router, gateway, scheduler
 # Enable/disable via config or env vars (RR_FEATURES_ROUTER, RR_FEATURES_GATEWAY, RR_FEATURES_SCHEDULER)
 
+# Thing code on Stone-Age.io (optional). Service discovery ($SRV.INFO) then
+# carries it as metadata "code", which links this process to its Thing in the
+# console. Letters, digits, dashes and underscores. Or set RR_CODE.
+# code: "RR-01"
+
 # Feature Selection
 # When no features block is present, router is enabled by default (backward compatible)
 features:

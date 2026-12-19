@@ -32,6 +32,7 @@ The config file is **optional**: if it doesn't exist, the app runs entirely from
 `AutomaticEnv` only resolves keys Viper already knows about (i.e. keys present in the config file). To guarantee the most common keys are overridable **even when absent from the file**, they are explicitly bound:
 
 ```
+code
 features.router    features.gateway    features.scheduler
 nats.urls          nats.username       nats.password      nats.token
 nats.consumers.workerCount   nats.consumers.fetchBatchSize   nats.consumers.maxAckPending
@@ -42,10 +43,21 @@ metrics.enabled    metrics.address     metrics.path       metrics.pprof
 These always work via `RR_*` regardless of the file. Any other key is overridable only if it also appears in the config file. Examples:
 
 ```bash
+RR_CODE=RR-01
 RR_FEATURES_GATEWAY=true
 RR_NATS_URLS="nats://a:4222,nats://b:4222"   # comma-separated → slice
 RR_LOGGING_LEVEL=debug
 RR_METRICS_ADDRESS=":9090"
+```
+
+---
+
+## `code` — Thing code
+
+Optional. On Stone-Age.io, the code of the Thing this instance runs as, such as `RR-01`. [Service discovery](./12-observability.md#service-discovery) then carries it as metadata `code`, the key the console uses to show a running service on its Thing. Letters, digits, dashes and underscores only; anything else fails at load. Off the platform, leave it out.
+
+```yaml
+code: RR-01
 ```
 
 ---
@@ -374,6 +386,7 @@ When an array exceeds the limit, the `forEach` action **fails for that message**
 
 ```yaml
 # Single process running router + gateway, KV-backed rules, metrics on.
+code: RR-01          # optional: the Thing code on Stone-Age.io
 features:
   router: true
   gateway: true

@@ -3,6 +3,11 @@
 # HTTP Gateway Configuration
 # Uses the unified rule-router binary with gateway feature enabled
 
+# Thing code on Stone-Age.io (optional). Service discovery ($SRV.INFO) then
+# carries it as metadata "code", which links this process to its Thing in the
+# console. Letters, digits, dashes and underscores. Or set RR_CODE.
+# code: "RR-01"
+
 features:
   router: false
   gateway: true

@@ -19,13 +19,27 @@ const serviceName = "rule-router"
 // Never fatal: discovery must not be a dependency of routing, so a failure is
 // logged and the process carries on. A credential refused $SRV.> fails
 // asynchronously instead, through handleAsyncError. Close stops the service.
-func (b *NATSBroker) RegisterService(version string, features []string) {
+//
+// code is the instance's Thing code (config `code`), or "" off the platform.
+func (b *NATSBroker) RegisterService(version string, features []string, code string) {
 	svc, err := natsservice.Add(b.natsConn, serviceName, version,
 		"Rule-based message routing for NATS",
-		map[string]string{"features": strings.Join(features, ",")})
+		serviceMetadata(features, code))
 	if err != nil {
 		b.logger.Warn("NATS service discovery registration failed, continuing without it", "error", err)
 		return
 	}
 	b.service = svc
+}
+
+// serviceMetadata is the discovery metadata besides host: the enabled
+// features, and "code" when the instance has a Thing code. The platform's
+// services use the same key, so the console can show a running rule-router
+// on its Thing.
+func serviceMetadata(features []string, code string) map[string]string {
+	md := map[string]string{"features": strings.Join(features, ",")}
+	if code != "" {
+		md["code"] = code
+	}
+	return md
 }
