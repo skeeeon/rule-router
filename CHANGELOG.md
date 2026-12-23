@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Breaking changes
+- **`debounce` is no longer accepted**; the block has been called `throttle` since it was renamed. A rule that still uses it fails to load, with an error naming the place to change. The settings inside are the same. A KV rule that uses it is rejected when the router starts, so check the bucket before upgrading.
+- **Some durable consumers are renamed.** `a.b` and `a-b` produced the same consumer name, so the second rule took over the first one's consumer and the first stopped getting its messages. Names that could clash now end in a short hash. This affects trigger subjects containing `-` or a space, the literal word `wildcard`, or a `multi` token followed by `*`; other consumers keep their names. A renamed consumer starts at `deliverPolicy`: with the default `new`, messages still pending on the old one are not processed. Before upgrading, let those consumers drain. Afterwards remove the old ones with `nats consumer rm`. Subjects containing `/`, which could not be consumed at all, now work.
+- **`deliverPolicy: by_start_time` and `by_start_sequence` are removed.** They passed validation but never worked, because there was no setting for where to start. Validation now rejects them.
+- **Every `RR_*` variable works, whether or not its key is in the config file.** Only 16 did before. A variable that is set today but ignored will take effect, so check the environment before upgrading. Lists of objects (`kv.buckets`) still need the file.
+
+### Improvements
+- **The config file is optional**, as the documentation already said. Without `config/rule-router.yaml` the router runs on defaults and `RR_*` variables. A path given with `--config` must still exist, so a typo can't start the router on defaults.
+
+### Fixes
+- **KV keys resolve the same way in conditions as in payloads.** Conditions had their own resolver that knew only message fields, `{@subject}` and time variables. A key built from anything else, such as `{@kv.access_control.{@signature.pubkey}:active}`, `{@msg.*}`, `{@header.*}` or `{@query.*}`, worked in a payload but was always missing in a condition. `eq` never matched, and **`not_exists` always did, even when the key was there**. Review any deny rule that relies on one. Conditions and templates now share one resolver.
+- **Values from a message are no longer expanded as templates.** A field whose value was `{other}` and was used in a KV key had `{other}` looked up in turn, so a sender could choose which key was read. Nested variables are now expanded exactly once. A value containing `:` no longer resolves inside a KV reference, because it could only have selected a different JSON path.
+- **Overlapping file rules fire once per message.** With rules on both `sensors.>` and `sensors.temp`, a message on `sensors.temp` ran both rules twice, once for each subscription. JetStream's duplicate window hid the repeat for NATS actions only; HTTP actions and core-mode rules really ran twice. A subscription now runs only the rules declared on its own subject, as KV rules already did.
+- **A leading throttle no longer cancels the retry of a failed action.** The first attempt opened the window, so the redelivery was suppressed and acknowledged, and the message was lost. A failed action now reopens the window (action and trigger throttles, all features). A throttle therefore no longer limits attempts against an endpoint that is failing; `maxDeliver` and the HTTP retry settings do.
+- **The stream that owns a subject is always preferred over a mirror or sourced copy.** Memory-backed streams used to win, so adding a memory mirror moved the consumer to it at the next restart and stranded whatever was pending. **Upgrade note:** if a consumer currently reads from a mirror while the primary is in the same account, it moves to the primary. The new consumer starts at `deliverPolicy`, so let the old one drain first.
+- **Stream coverage checks follow NATS wildcard rules.** `sensors.>` never captures plain `sensors`, so a trigger on `sensors` with no other stream now fails at startup instead of never firing. A trigger wider than its stream, such as `sensors.>` on a `sensors.*` stream, still starts but logs a warning.
+- **KV lookups give the same answer with the local cache on or off.** With it off, plain-text values were not found and large integers lost precision. With it on, text that starts like a number or boolean was cut short: `10.0.0.1` read as `10.0`, `2024-01-01` as `2024`, `0012` as `0`. Plain-text message payloads (`{@value}`) were cut the same way. All now arrive whole.
+- **Editing a KV rule's trigger subject stops the old subscription.** It used to keep running, acknowledging and discarding messages; only deleting the key stopped it. The durable consumer stays on the stream, as it does after a delete, so remove it with `nats consumer rm` if you no longer need it.
+- **KV rules present at startup are subscribed once.** Each JetStream subscription was started twice, which doubled its workers and left a second reader that could not be stopped: after the rule was deleted or moved it took and discarded messages. If you sized `workerCount` by measuring a KV-rule deployment, measure it again.
+- **Webhook bodies over 10 MB are rejected with a `413`.** They used to be cut at 10 MB and processed, with a `200` to the sender.
+- **`rules_active` counts every loaded rule.** It read `0` after startup with KV rules, and the scheduler overwrote it with its own count. In a process that runs the scheduler it now includes router and gateway rules, so check any alert that compares it to a fixed number.
+
 ## [0.26.0] - 2026-12-19
 
 ### Improvements

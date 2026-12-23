@@ -110,6 +110,7 @@ type Subscription struct {
 	logger       *logger.Logger
 	consumerCfg  *config.ConsumerConfig
 	wg           sync.WaitGroup // tracks just this subscription's workers
+	startMu      sync.Mutex     // serializes startSubscription
 }
 
 // NewSubscriptionManager creates a new subscription manager.
@@ -302,7 +303,18 @@ func (sm *SubscriptionManager) Start(ctx context.Context) error {
 }
 
 // startSubscription initializes a Messages() iterator and worker pool for a single subscription.
+//
+// It does nothing if the subscription is already running. KV rules loaded at
+// startup are started as they arrive and then reached again by Start; a second
+// iterator would double the workers and overwrite the only handle on the first,
+// which nothing could then stop.
 func (sm *SubscriptionManager) startSubscription(ctx context.Context, sub *Subscription) error {
+	sub.startMu.Lock()
+	defer sub.startMu.Unlock()
+	if sub.iterator != nil {
+		return nil
+	}
+
 	subCtx, cancel := context.WithCancel(ctx)
 	sub.cancel = cancel
 
@@ -594,6 +606,8 @@ func (sm *SubscriptionManager) processMessage(ctx context.Context, msg jetstream
 	retryable := false
 	for _, action := range outcome.Immediate {
 		if err := sm.executeAction(actionCtx, action); err != nil {
+			// Before the NAK, or the redelivery would find its own window open.
+			action.ReleaseThrottle()
 			errs = append(errs, err)
 			retryable = retryable || !isPermanent(err)
 		}

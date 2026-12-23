@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -35,8 +36,8 @@ func TestParseDeliverPolicy(t *testing.T) {
 		{"all policy", "all", jetstream.DeliverAllPolicy, false},
 		{"new policy", "new", jetstream.DeliverNewPolicy, false},
 		{"last policy", "last", jetstream.DeliverLastPolicy, false},
-		{"by_start_time policy", "by_start_time", jetstream.DeliverByStartTimePolicy, false},
-		{"by_start_sequence policy", "by_start_sequence", jetstream.DeliverByStartSequencePolicy, false},
+		{"by_start_time policy", "by_start_time", jetstream.DeliverAllPolicy, true},
+		{"by_start_sequence policy", "by_start_sequence", jetstream.DeliverAllPolicy, true},
 		{"unknown policy", "invalid", jetstream.DeliverAllPolicy, true},
 		{"empty policy", "", jetstream.DeliverAllPolicy, true},
 	}
@@ -149,7 +150,7 @@ func TestGenerateConsumerName(t *testing.T) {
 			name:    "subject with spaces",
 			prefix:  "rr",
 			subject: "some subject",
-			want:    "rr-some-subject",
+			want:    "rr-some-subject-c4f1ac57",
 		},
 	}
 
@@ -171,5 +172,28 @@ func TestGenerateConsumerName(t *testing.T) {
 					tt.subject, tt.prefix, got, tt.want)
 			}
 		})
+	}
+}
+
+// Two subjects sharing a durable name means the second consumer takes over the
+// first one's, and its rule stops getting its messages.
+func TestGenerateConsumerName_Unique(t *testing.T) {
+	b := &NATSBroker{config: &config.Config{}}
+	b.config.NATS.Consumers.ConsumerPrefix = "rr"
+	seen := map[string]string{}
+	for _, subject := range []string{
+		"a.b", "a-b", "a b", "a/b", `a\b`,
+		"a.*", "a.wildcard", "a-*", "a.mywildcard", "a.my*",
+		"a.>", "a.multi.*", "a.multi-wildcard", "a.multi.wildcard", "a.multi-*",
+		">", "*", "wildcard", "multi-wildcard", "multi.*", "*.>", "*.multi.*",
+	} {
+		name := b.generateConsumerName(subject)
+		if other, dup := seen[name]; dup {
+			t.Errorf("%q and %q share the consumer name %q", other, subject, name)
+		}
+		seen[name] = subject
+		if strings.ContainsAny(name, "/\\ .*>\t\r\n") {
+			t.Errorf("%q: name %q holds a character NATS refuses", subject, name)
+		}
 	}
 }

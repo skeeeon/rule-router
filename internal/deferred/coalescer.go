@@ -151,6 +151,7 @@ func (c *Coalescer) execute(parent context.Context, batch rule.DeferredBatch, re
 
 	for _, action := range batch.Actions {
 		if err := c.exec(ctx, action); err != nil {
+			action.ReleaseThrottle() // the trigger's window, if it has one
 			c.logger.Error("deferred action failed",
 				"key", batch.Key, "reason", reason, "error", err)
 			if c.metrics != nil {

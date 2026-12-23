@@ -195,11 +195,14 @@ func (r *Responder) makeHandler(triggerSubject string) nats.MsgHandler {
 				if responded {
 					continue // first respond wins
 				}
-				r.respond(msg, a.Respond)
+				if !r.respond(msg, a.Respond) {
+					a.ReleaseThrottle()
+				}
 				responded = true
 
 			case a.NATS != nil:
 				if err := r.publisher.PublishWithRetry(ctx, a.NATS); err != nil {
+					a.ReleaseThrottle()
 					r.logger.Error("failed to publish NATS action from core subscription",
 						"subject", msg.Subject, "actionSubject", a.NATS.Subject, "error", err)
 					if r.metrics != nil {
@@ -223,6 +226,7 @@ func (r *Responder) makeHandler(triggerSubject string) nats.MsgHandler {
 					continue
 				}
 				if err := exec.ExecuteHTTPAction(ctx, a.HTTP); err != nil {
+					a.ReleaseThrottle()
 					r.logger.Error("failed to execute HTTP action from core subscription",
 						"subject", msg.Subject, "url", a.HTTP.URL, "error", err)
 					if r.metrics != nil {
@@ -242,8 +246,9 @@ func (r *Responder) makeHandler(triggerSubject string) nats.MsgHandler {
 	}
 }
 
-// respond answers a request with the evaluated respond action payload.
-func (r *Responder) respond(msg *nats.Msg, respond *rule.RespondAction) {
+// respond answers a request with the evaluated respond action payload and
+// reports whether the reply was sent.
+func (r *Responder) respond(msg *nats.Msg, respond *rule.RespondAction) bool {
 	reply := nats.NewMsg(msg.Reply)
 	if respond.Passthrough {
 		reply.Data = respond.RawPayload
@@ -261,11 +266,12 @@ func (r *Responder) respond(msg *nats.Msg, respond *rule.RespondAction) {
 		if r.metrics != nil {
 			r.metrics.IncActionsTotal("error")
 		}
-		return
+		return false
 	}
 	if r.metrics != nil {
 		r.metrics.IncActionsTotal("success")
 	}
+	return true
 }
 
 // unsubscribeAll removes all current subscriptions. Caller must hold r.mu.

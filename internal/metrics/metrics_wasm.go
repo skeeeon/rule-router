@@ -39,4 +39,3 @@ func (m *Metrics) IncHTTPInboundRequestsTotal(path, method, status string)      
 func (m *Metrics) ObserveHTTPRequestDuration(path, method string, seconds float64) {}
 func (m *Metrics) IncHTTPOutboundRequestsTotal(statusCode string)                  {}
 func (m *Metrics) ObserveHTTPOutboundDuration(statusCode string, seconds float64)  {}
-func (m *Metrics) Stats() (received, errors uint64)                                { return 0, 0 }

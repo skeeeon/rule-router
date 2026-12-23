@@ -224,7 +224,7 @@ func TestProcessHTTP_NoMatchOnWildcard(t *testing.T) {
 	}
 }
 
-func TestProcessHTTP_HasHTTPPathHandlesPatterns(t *testing.T) {
+func TestProcessHTTP_MatchHTTPPathHandlesPatterns(t *testing.T) {
 	processor := newTestProcessor()
 	rules := []Rule{
 		httpRule("/webhooks/*/events", "POST", "wildcard"),
@@ -233,11 +233,11 @@ func TestProcessHTTP_HasHTTPPathHandlesPatterns(t *testing.T) {
 		t.Fatalf("LoadRules: %v", err)
 	}
 
-	if !processor.HasHTTPPath("/webhooks/github/events") {
-		t.Error("expected HasHTTPPath to match wildcard rule")
+	if _, ok := processor.MatchHTTPPath("/webhooks/github/events"); !ok {
+		t.Error("expected MatchHTTPPath to match wildcard rule")
 	}
-	if processor.HasHTTPPath("/nope/bar") {
-		t.Error("expected HasHTTPPath to reject unmatched path")
+	if _, ok := processor.MatchHTTPPath("/nope/bar"); ok {
+		t.Error("expected MatchHTTPPath to reject unmatched path")
 	}
 }
 
@@ -333,8 +333,8 @@ func TestProcessHTTP_KVRulesetWithPatterns(t *testing.T) {
 	}
 	processor.ReplaceKVRuleSet(&KVRuleSet{HTTP: set})
 
-	if !processor.HasHTTPPath("/kv/anything/ok") {
-		t.Error("KV pattern should be matched by HasHTTPPath")
+	if _, ok := processor.MatchHTTPPath("/kv/anything/ok"); !ok {
+		t.Error("KV pattern should be matched by MatchHTTPPath")
 	}
 
 	actions, err := actionsOf(processor.ProcessHTTP("/kv/anything/ok", "POST", []byte(`{}`), nil, nil))
@@ -347,7 +347,7 @@ func TestProcessHTTP_KVRulesetWithPatterns(t *testing.T) {
 
 	// Swap to empty set and confirm matches disappear (atomic swap).
 	processor.ReplaceKVRuleSet(&KVRuleSet{HTTP: &HTTPKVRuleSet{Exact: map[string][]*Rule{}}})
-	if processor.HasHTTPPath("/kv/anything/ok") {
+	if _, ok := processor.MatchHTTPPath("/kv/anything/ok"); ok {
 		t.Error("after swap, KV pattern should no longer match")
 	}
 }

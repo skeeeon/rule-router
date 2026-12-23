@@ -141,9 +141,9 @@ type NATSTrigger struct {
 	// only — a trigger throttle exists to skip evaluation cost, which trailing
 	// mode cannot do. See ThrottleConfig.
 	Throttle *ThrottleConfig `json:"throttle,omitempty" yaml:"throttle,omitempty"`
-	// Deprecated: use Throttle. Accepted at load time and folded into Throttle
-	// by normalizeThrottle, which logs a warning.
-	Debounce *ThrottleConfig `json:"debounce,omitempty" yaml:"debounce,omitempty"`
+	// Debounce is the former name of Throttle. It is parsed only so that
+	// rejectDebounce can refuse it.
+	Debounce any `json:"debounce,omitempty" yaml:"debounce,omitempty"`
 
 	// Mode selects the subscription transport: "jetstream" (default — durable
 	// pull consumer, at-least-once) or "core" (plain NATS subscription,
@@ -189,8 +189,8 @@ type HTTPTrigger struct {
 
 	// Throttle rate-limits how often this path is evaluated. Leading mode only.
 	Throttle *ThrottleConfig `json:"throttle,omitempty" yaml:"throttle,omitempty"`
-	// Deprecated: use Throttle.
-	Debounce *ThrottleConfig `json:"debounce,omitempty" yaml:"debounce,omitempty"`
+	// Debounce is the former name of Throttle; see rejectDebounce.
+	Debounce any `json:"debounce,omitempty" yaml:"debounce,omitempty"`
 
 	// HMAC, when set, makes the inbound gateway verify a shared-secret HMAC over
 	// the raw request body BEFORE the rule fires (fail-closed: bad/missing/
@@ -233,6 +233,19 @@ type Action struct {
 	// throttle. It is never authored in YAML: it is output, not config. A nil
 	// Defer means execute immediately.
 	Defer *DeferSpec `json:"-" yaml:"-"`
+
+	// releases reopen the leading-throttle windows this action's rule claimed.
+	releases []func()
+}
+
+// ReleaseThrottle reopens the leading-throttle windows that were opened for
+// this action. Whoever executes an evaluated action must call it when the
+// action fails: a throttle limits how often an action happens, and one that
+// failed did not happen. It is a no-op for an unthrottled action.
+func (a *Action) ReleaseThrottle() {
+	for _, release := range a.releases {
+		release()
+	}
 }
 
 // RespondAction sends the evaluated payload back to the caller instead of
@@ -289,8 +302,8 @@ type NATSAction struct {
 	// applied before forEach expansion, so the key resolves against the trigger
 	// context and a whole fan-out passes or is suppressed together.
 	Throttle *ThrottleConfig `json:"throttle,omitempty" yaml:"throttle,omitempty"`
-	// Deprecated: use Throttle.
-	Debounce *ThrottleConfig `json:"debounce,omitempty" yaml:"debounce,omitempty"`
+	// Debounce is the former name of Throttle; see rejectDebounce.
+	Debounce any `json:"debounce,omitempty" yaml:"debounce,omitempty"`
 
 	// Pre-computed at load time (nil for system fields or dynamic paths)
 	forEachPath []string
@@ -317,8 +330,8 @@ type HTTPAction struct {
 	// applied before forEach expansion, so the key resolves against the trigger
 	// context and a whole fan-out passes or is suppressed together.
 	Throttle *ThrottleConfig `json:"throttle,omitempty" yaml:"throttle,omitempty"`
-	// Deprecated: use Throttle.
-	Debounce *ThrottleConfig `json:"debounce,omitempty" yaml:"debounce,omitempty"`
+	// Debounce is the former name of Throttle; see rejectDebounce.
+	Debounce any `json:"debounce,omitempty" yaml:"debounce,omitempty"`
 
 	// Pre-computed at load time (nil for system fields or dynamic paths)
 	forEachPath []string

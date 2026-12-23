@@ -325,6 +325,7 @@ func (s *InboundServer) processWebhook(ctx context.Context, path, method string,
 	for _, action := range outcome.Immediate {
 		if action.NATS != nil {
 			if err := s.publishToNATS(ctx, action.NATS); err != nil {
+				action.ReleaseThrottle()
 				s.logger.Error("failed to publish to NATS",
 					"path", path,
 					"method", method,
@@ -401,7 +402,18 @@ func (s *InboundServer) webhookHandler(w http.ResponseWriter, r *http.Request) {
 
 	defer r.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, MaxInboundBodySize))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxInboundBodySize))
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		// Never process a prefix: the rule would run on data the sender did
+		// not send, and the sender would be told it worked.
+		s.logger.Warn("request body too large, rejecting", "path", path, "limit", tooLarge.Limit)
+		http.Error(w, "Request Entity Too Large", http.StatusRequestEntityTooLarge)
+		if s.metrics != nil {
+			s.metrics.IncHTTPInboundRequestsTotal(rt.route, rt.method, "413")
+			s.metrics.ObserveHTTPRequestDuration(rt.route, rt.method, time.Since(start).Seconds())
+		}
+		return
+	}
 	if err != nil {
 		s.logger.Error("failed to read request body", "error", err)
 		http.Error(w, "Bad Request", http.StatusBadRequest)
@@ -524,11 +536,14 @@ func (s *InboundServer) handleSync(w http.ResponseWriter, r *http.Request, rt ro
 			if responded {
 				continue
 			}
-			s.bridgeRequest(w, r, rt, action.NATS, start)
+			if !s.bridgeRequest(w, r, rt, action.NATS, start) {
+				action.ReleaseThrottle()
+			}
 			responded = true
 		case action.NATS != nil:
 			// Plain publish fires as a side-effect alongside the response.
 			if err := s.publishToNATS(r.Context(), action.NATS); err != nil {
+				action.ReleaseThrottle()
 				s.logger.Error("failed to publish side-effect NATS action",
 					"path", rt.path, "subject", action.NATS.Subject, "error", err)
 			}
@@ -569,7 +584,8 @@ func (s *InboundServer) writeRespond(w http.ResponseWriter, rt routeInfo, action
 
 // bridgeRequest performs the HTTP↔NATS bridge: it sends a NATS request and
 // returns the reply as the HTTP response. No responder → 503; timeout → 504.
-func (s *InboundServer) bridgeRequest(w http.ResponseWriter, r *http.Request, rt routeInfo, action *rule.NATSAction, start time.Time) {
+// It reports whether a reply arrived.
+func (s *InboundServer) bridgeRequest(w http.ResponseWriter, r *http.Request, rt routeInfo, action *rule.NATSAction, start time.Time) bool {
 	timeout := DefaultRequestTimeout
 	if action.Timeout != "" {
 		if d, err := time.ParseDuration(action.Timeout); err == nil {
@@ -615,7 +631,7 @@ func (s *InboundServer) bridgeRequest(w http.ResponseWriter, r *http.Request, rt
 			s.logger.Warn("NATS bridge request failed", "path", rt.path, "subject", action.Subject, "error", err)
 			s.writeSyncError(w, rt, http.StatusBadGateway, "Bad Gateway: NATS request failed", start)
 		}
-		return
+		return false
 	}
 
 	ct := reply.Header.Get("Content-Type")
@@ -626,6 +642,7 @@ func (s *InboundServer) bridgeRequest(w http.ResponseWriter, r *http.Request, rt
 	w.WriteHeader(http.StatusOK)
 	w.Write(reply.Data)
 	s.recordSync(rt, http.StatusOK, start)
+	return true
 }
 
 // writeSyncError writes an error status for a synchronous route and records metrics.

@@ -1,7 +1,6 @@
 package rule
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -24,115 +23,42 @@ func NewTemplateEngine(log *logger.Logger) *TemplateEngine {
 }
 
 // Execute renders a template string using the provided context.
-// Optimized: Uses a single-pass recursive scanner instead of Regex.
+// It is a single-pass scanner; resolving each {...} token, nested ones included,
+// belongs to EvaluationContext.evalVariable, which conditions share.
 func (te *TemplateEngine) Execute(template string, context *EvaluationContext) (string, error) {
 	// Fast path: no variables
 	if !strings.Contains(template, "{") {
 		return template, nil
 	}
-	return te.parseRecursive(template, context, 0)
-}
-
-// parseRecursive scans the string and resolves variables, handling nesting via recursion.
-// depth prevents infinite recursion (though logical loops shouldn't happen here).
-func (te *TemplateEngine) parseRecursive(input string, context *EvaluationContext, depth int) (string, error) {
-	if depth > 10 { // Grug safety check
-		return input, errors.New("template nesting too deep")
-	}
 
 	var sb strings.Builder
 	// Heuristic: Allocate slightly more than input to account for expansion
-	sb.Grow(len(input) * 2)
+	sb.Grow(len(template) * 2)
 
-	length := len(input)
-	i := 0
-
-	for i < length {
-		char := input[i]
-
-		if char == '{' {
-			// Start of a variable? Find the BALANCING closing brace.
-			end := -1
-			balance := 1
-			for j := i + 1; j < length; j++ {
-				if input[j] == '{' {
-					balance++
-				} else if input[j] == '}' {
-					balance--
+	for i := 0; i < len(template); i++ {
+		if template[i] == '{' {
+			// Quotes, spaces and the like mean JSON structure rather than a
+			// variable; then the brace is literal text.
+			if end := closingBrace(template, i); end >= 0 && isValidTemplateStructure(template[i+1:end]) {
+				name := template[i+1 : end]
+				val, found, err := context.evalVariable(name, 0)
+				if err != nil {
+					return "", err
 				}
-
-				if balance == 0 {
-					end = j
-					break
+				// A variable that doesn't resolve renders as an empty string.
+				// That's intentional (templates stay lenient), but it silently
+				// masks typos like {sensor.reeding}, so leave a debug breadcrumb
+				// for operators chasing blank fields.
+				if !found {
+					te.logger.Debug("template variable did not resolve; rendering empty",
+						"variable", name)
 				}
-			}
-
-			if end != -1 {
-				// We found a complete token: {content}
-				// Extract "content" (without outer braces)
-				rawContent := input[i+1 : end]
-
-				// CHECK: Is this actually a variable template?
-				// If it contains characters like quotes, spaces (except inside nested braces),
-				// it is likely JSON structure, not a variable.
-				if isValidTemplateStructure(rawContent) {
-					// RECURSION STEP:
-					// If the content itself contains braces (e.g. "@kv.{bucket}:key"),
-					// we must resolve those INNER variables first.
-					var resolvedVarName string
-					if strings.Contains(rawContent, "{") {
-						var err error
-						resolvedVarName, err = te.parseRecursive(rawContent, context, depth+1)
-						if err != nil {
-							return "", err
-						}
-					} else {
-						resolvedVarName = rawContent
-					}
-
-					// Now resolvedVarName is ready (e.g. "@kv.mybucket:key")
-
-					// System functions are checked first (without a regex): a
-					// call like {@uuid7()} or {@random.int(1,100)} has nothing to
-					// look up, so resolving it against the context beforehand was
-					// wasted work.
-					if strings.HasPrefix(resolvedVarName, "@") && strings.HasSuffix(resolvedVarName, ")") {
-						// processSystemFunction reports whether it recognized the
-						// name. An unrecognized one falls through to ordinary
-						// variable resolution rather than being swallowed, so a
-						// name that merely happens to end in ')' still resolves.
-						if out, handled := te.processSystemFunction(resolvedVarName[1:]); handled { // strip @
-							sb.WriteString(out)
-							i = end + 1
-							continue
-						}
-					}
-
-					// Resolve it against the context
-					val, found := context.ResolveValue(resolvedVarName)
-
-					// A variable that doesn't resolve renders as an empty
-					// string. That's intentional (templates stay lenient), but
-					// it silently masks typos like {sensor.reeding}, so leave a
-					// debug breadcrumb for operators chasing blank fields.
-					if !found {
-						te.logger.Debug("template variable did not resolve; rendering empty",
-							"variable", resolvedVarName)
-					}
-					sb.WriteString(te.convertToString(val))
-
-					// Advance cursor past the closing '}'
-					i = end + 1
-					continue
-				}
-				// If not valid template structure (e.g. contains quotes/spaces),
-				// treat matching brace as literal and fall through to write char.
+				sb.WriteString(valueToString(val))
+				i = end
+				continue
 			}
 		}
-
-		// Just a normal character (or an unmatched/non-variable {), write it
-		sb.WriteByte(char)
-		i++
+		sb.WriteByte(template[i])
 	}
 
 	return sb.String(), nil
@@ -211,7 +137,7 @@ func isValidVariableChar(c byte) bool {
 // eaten, which is the failure mode this signature exists to prevent.
 //
 // Note: Input 'function' string should not have the leading '@'
-func (te *TemplateEngine) processSystemFunction(function string) (string, bool) {
+func processSystemFunction(function string, log *logger.Logger) (string, bool) {
 	switch function {
 	case "uuid4()":
 		return uuid.New().String(), true
@@ -235,7 +161,7 @@ func (te *TemplateEngine) processSystemFunction(function string) (string, bool) 
 			// means the arguments came from a runtime-resolved template. Warn
 			// rather than Debug: the result is an empty substitution, which can
 			// silently invalidate a JSON payload.
-			te.logger.Warn("random function failed; rendering empty",
+			log.Warn("random function failed; rendering empty",
 				"function", function,
 				"error", err)
 			return "", true
@@ -246,8 +172,8 @@ func (te *TemplateEngine) processSystemFunction(function string) (string, bool) 
 	return "", false
 }
 
-// convertToString converts an interface to its string representation for templating.
-func (te *TemplateEngine) convertToString(value any) string {
+// valueToString converts a resolved value to the text a template renders.
+func valueToString(value any) string {
 	if value == nil {
 		return ""
 	}

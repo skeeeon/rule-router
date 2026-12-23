@@ -169,7 +169,7 @@ When KV rules are enabled, the application:
 4. **Live updates**: On any key put/delete, the rule set is hot-reloaded:
    - New rules are parsed, validated, and pushed to the processor.
    - New NATS trigger subjects get JetStream consumers created automatically.
-   - Deleted rules have their orphaned consumers and subscriptions cleaned up.
+   - When a rule is deleted or its trigger subject changes, the old subject's subscription stops, unless another rule still uses it. The durable consumer stays on the stream (other instances may share it), so remove it with `nats consumer rm` if you no longer need it.
 
 ### Scheduler Behavior
 

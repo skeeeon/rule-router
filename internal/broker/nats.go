@@ -11,16 +11,16 @@
 package broker
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nats.go/micro"
@@ -265,10 +265,6 @@ func (b *NATSBroker) parseDeliverPolicy(policy string) (jetstream.DeliverPolicy,
 		return jetstream.DeliverNewPolicy, nil
 	case "last":
 		return jetstream.DeliverLastPolicy, nil
-	case "by_start_time":
-		return jetstream.DeliverByStartTimePolicy, nil
-	case "by_start_sequence":
-		return jetstream.DeliverByStartSequencePolicy, nil
 	default:
 		return jetstream.DeliverAllPolicy, fmt.Errorf("unknown deliver policy: %s", policy)
 	}
@@ -316,16 +312,38 @@ func (b *NATSBroker) AddSubscription(subject string) error {
 	return nil
 }
 
-// generateConsumerName creates a valid NATS consumer name from a subject
-func (b *NATSBroker) generateConsumerName(subject string) string {
-	sanitized := subject
-	sanitized = strings.ReplaceAll(sanitized, ".", "-")
-	sanitized = strings.ReplaceAll(sanitized, "*", "wildcard")
-	sanitized = strings.ReplaceAll(sanitized, ">", "multi-wildcard")
-	sanitized = strings.ReplaceAll(sanitized, " ", "-")
+// consumerNameReplacer maps a subject onto the characters a consumer name may
+// hold.
+var consumerNameReplacer = strings.NewReplacer(
+	".", "-", "*", "wildcard", ">", "multi-wildcard",
+	" ", "-", "/", "-", "\\", "-", "\t", "-", "\r", "-", "\n", "-",
+)
 
-	// Use the configured prefix to avoid collisions
-	return fmt.Sprintf("%s-%s", b.config.NATS.Consumers.ConsumerPrefix, sanitized)
+// generateConsumerName returns the durable name for a trigger subject.
+//
+// Different subjects must never share a name: creating the second consumer
+// would silently repoint the first one's filter. The readable form loses
+// information ("a.b" and "a-b" both read "a-b"), so it is used alone only when
+// it still leads back to this exact subject, and gets a hash of the subject
+// otherwise. Changing this function orphans existing consumers.
+func (b *NATSBroker) generateConsumerName(subject string) string {
+	readable := consumerNameReplacer.Replace(subject)
+	name := b.config.NATS.Consumers.ConsumerPrefix + "-" + readable
+	if subjectFromConsumerName(readable) == subject {
+		return name
+	}
+	sum := sha256.Sum256([]byte(subject))
+	return name + "-" + hex.EncodeToString(sum[:4])
+}
+
+// subjectFromConsumerName reads a name back as the one subject that may use it
+// without a hash.
+func subjectFromConsumerName(readable string) string {
+	greedy := ""
+	if rest, ok := strings.CutSuffix(readable, "multi-wildcard"); ok {
+		readable, greedy = rest, ">"
+	}
+	return strings.NewReplacer("wildcard", "*", "-", ".").Replace(readable) + greedy
 }
 
 // ValidateSubjects checks if all subjects can be mapped to streams
@@ -648,24 +666,7 @@ func (b *NATSBroker) handleKVUpdate(bucketName string, entry jetstream.KeyValueE
 	}
 
 	// Process normal update/create.
-	// UseNumber() preserves numeric precision by decoding numbers as json.Number
-	// instead of float64, preventing silent data corruption on large integers.
-	var parsedValue any
-	rawValue := entry.Value()
-
-	if len(rawValue) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(rawValue))
-		dec.UseNumber()
-		if err := dec.Decode(&parsedValue); err != nil {
-			parsedValue = string(rawValue)
-			b.logger.Debug("stored non-JSON KV update as string",
-				"bucket", bucketName, "key", key, "error", err)
-		}
-	} else {
-		parsedValue = nil
-	}
-
-	b.localKVCache.Set(bucketName, key, parsedValue)
+	b.localKVCache.Set(bucketName, key, rule.DecodeKVValue(entry.Value()))
 	b.logger.Debug("updated KV cache from watcher",
 		"bucket", bucketName,
 		"key", key,

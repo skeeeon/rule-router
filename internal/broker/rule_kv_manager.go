@@ -322,6 +322,7 @@ func (m *RuleKVManager) handleRulePut(key string, value []byte, revision uint64)
 	scheduleRules, coreRules := m.pushRulesToProcessor()
 
 	newSubjects := m.collectNATSTriggerSubjects(rules)
+	unused := m.unusedSubjects(previousSubjects)
 	rebuildFunc := m.scheduleRebuildFunc
 	coreRebuildFunc := m.coreRebuildFunc
 
@@ -355,6 +356,12 @@ func (m *RuleKVManager) handleRulePut(key string, value []byte, revision uint64)
 		}
 	}
 
+	// Stop subscriptions this edit left without a rule. They would otherwise
+	// keep consuming, and acknowledging, messages nothing handles.
+	for _, subject := range unused {
+		m.broker.RemoveSubscription(subject)
+	}
+
 	m.logger.Info("KV rules updated",
 		"key", key, "ruleCount", len(rules), "revision", revision)
 }
@@ -375,13 +382,7 @@ func (m *RuleKVManager) handleRuleDelete(key string) {
 	delete(m.currentRules, key)
 	scheduleRules, coreRules := m.pushRulesToProcessor()
 
-	// Compute which subjects are still needed by other keys
-	stillNeeded := make(map[string]bool)
-	for _, rules := range m.currentRules {
-		for subject := range m.collectNATSTriggerSubjects(rules) {
-			stillNeeded[subject] = true
-		}
-	}
+	unused := m.unusedSubjects(oldSubjects)
 	rebuildFunc := m.scheduleRebuildFunc
 	coreRebuildFunc := m.coreRebuildFunc
 
@@ -398,13 +399,29 @@ func (m *RuleKVManager) handleRuleDelete(key string) {
 	}
 
 	// Remove subscriptions for subjects no longer needed (outside lock)
-	for subject := range oldSubjects {
-		if !stillNeeded[subject] {
-			m.broker.RemoveSubscription(subject)
-		}
+	for _, subject := range unused {
+		m.broker.RemoveSubscription(subject)
 	}
 
 	m.logger.Info("KV rules deleted", "key", key)
+}
+
+// unusedSubjects returns those of subjects that no loaded rule triggers on any
+// more. Must be called while holding m.mu, after currentRules is updated.
+func (m *RuleKVManager) unusedSubjects(subjects map[string]bool) []string {
+	needed := make(map[string]bool)
+	for _, rules := range m.currentRules {
+		for subject := range m.collectNATSTriggerSubjects(rules) {
+			needed[subject] = true
+		}
+	}
+	var unused []string
+	for subject := range subjects {
+		if !needed[subject] {
+			unused = append(unused, subject)
+		}
+	}
+	return unused
 }
 
 // pushRulesToProcessor aggregates all current rules and atomically swaps them

@@ -172,32 +172,3 @@ func (c *LocalKVCache) Stats() map[string]any {
 
 	return stats
 }
-
-// Keys returns all keys for a specific bucket
-// Useful for debugging and monitoring
-func (c *LocalKVCache) Keys(bucket string) []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	if bucketData, exists := c.cache[bucket]; exists {
-		keys := make([]string, 0, len(bucketData))
-		for key := range bucketData {
-			keys = append(keys, key)
-		}
-		return keys
-	}
-
-	return []string{}
-}
-
-// Buckets returns all bucket names in the cache
-func (c *LocalKVCache) Buckets() []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	buckets := make([]string, 0, len(c.cache))
-	for bucket := range c.cache {
-		buckets = append(buckets, bucket)
-	}
-	return buckets
-}

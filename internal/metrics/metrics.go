@@ -4,7 +4,6 @@ package metrics
 
 import (
 	"runtime"
-	"sync/atomic"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -69,12 +68,6 @@ type Metrics struct {
 	// HTTP Outbound metrics (http-gateway only)
 	httpOutboundRequestsTotal *prometheus.CounterVec
 	httpOutboundDuration      *prometheus.HistogramVec
-
-	// Internal counters for atomic operations
-	stats struct {
-		messagesReceived uint64
-		messagesError    uint64
-	}
 }
 
 // NewMetrics creates a new metrics instance with all collectors registered
@@ -389,11 +382,6 @@ func (m *Metrics) Registry() *prometheus.Registry {
 // Message processing metrics
 func (m *Metrics) IncMessagesTotal(status string) {
 	m.messagesTotal.WithLabelValues(status).Inc()
-	if status == "received" {
-		atomic.AddUint64(&m.stats.messagesReceived, 1)
-	} else if status == "error" {
-		atomic.AddUint64(&m.stats.messagesError, 1)
-	}
 }
 
 func (m *Metrics) SetMessageProcessingBacklog(count float64) {
@@ -546,10 +534,4 @@ func (m *Metrics) IncHTTPOutboundRequestsTotal(statusCode string) {
 
 func (m *Metrics) ObserveHTTPOutboundDuration(statusCode string, seconds float64) {
 	m.httpOutboundDuration.WithLabelValues(statusCode).Observe(seconds)
-}
-
-// Stats returns current statistics
-func (m *Metrics) Stats() (received, errors uint64) {
-	return atomic.LoadUint64(&m.stats.messagesReceived),
-		atomic.LoadUint64(&m.stats.messagesError)
 }

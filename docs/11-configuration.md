@@ -25,22 +25,11 @@ The config is read once at startup. A SIGHUP reloads rules, not config — confi
 
 The canonical file is `config/rule-router.yaml`. The legacy per-feature files (`config/http-gateway.yaml`, `config/rule-scheduler.yaml`) are still valid — they are just the same schema with a different `features` block.
 
-The config file is **optional**: if it doesn't exist, the app runs entirely from defaults plus environment variables. After merging, defaults are applied for any unset field and the whole config is validated; an invalid value aborts startup with a descriptive error.
+The config file is **optional**: if `config/rule-router.yaml` doesn't exist, the app runs entirely from defaults plus environment variables. A path you pass with `--config` must exist, so a typo can't start the app on defaults. After merging, defaults are applied for any unset field and the whole config is validated; an invalid value aborts startup with a descriptive error.
 
 ### Environment variable overrides
 
-`AutomaticEnv` only resolves keys Viper already knows about (i.e. keys present in the config file). To guarantee the most common keys are overridable **even when absent from the file**, they are explicitly bound:
-
-```
-code
-features.router    features.gateway    features.scheduler
-nats.urls          nats.username       nats.password      nats.token
-nats.consumers.workerCount   nats.consumers.fetchBatchSize   nats.consumers.maxAckPending
-logging.level
-metrics.enabled    metrics.address     metrics.path       metrics.pprof
-```
-
-These always work via `RR_*` regardless of the file. Any other key is overridable only if it also appears in the config file. Examples:
+Every setting has an environment variable, whether or not the key is in the file: `RR_`, then the key in upper case with `.` replaced by `_`. An empty variable is ignored. The exception is `kv.buckets`, a list of objects, which is set in the file.
 
 ```bash
 RR_CODE=RR-01
@@ -48,6 +37,7 @@ RR_FEATURES_GATEWAY=true
 RR_NATS_URLS="nats://a:4222,nats://b:4222"   # comma-separated → slice
 RR_LOGGING_LEVEL=debug
 RR_METRICS_ADDRESS=":9090"
+RR_NATS_CONSUMERS_ACKWAITTIMEOUT=45s
 ```
 
 ---
@@ -139,15 +129,19 @@ nats:
 
 | Field | Type | Default | Bounds / valid values | Description |
 |-------|------|---------|------------------------|-------------|
-| `consumerPrefix` | string | `"rule-router"` | — | Prefix for generated durable consumer names. Give each app a unique prefix when several share a stream. |
+| `consumerPrefix` | string | `"rule-router"` | — | Prefix for generated durable consumer names. Give each app a unique prefix when several share a stream. The rest of the name is the trigger subject (`sensors.*` → `rule-router-sensors-wildcard`), plus a short hash when another subject would read the same, as with `a-b` and `a.b`. |
 | `workerCount` | int | `64` | `1`–`2500` | Parallel workers per subscription, and the one knob for how many messages a subscription keeps in flight. Each worker waits on a synchronous publish (or outbound HTTP call), so throughput ≈ workers ÷ round-trip time. See [Running far from NATS](#running-far-from-nats). |
 | `fetchBatchSize` | int | 4 × `workerCount` | `1`–`10000` | Messages the consumer buffers per subscription. It asks for more once half the buffer is gone, so 4× workers brings two messages per worker each round trip. Set it only to buffer less: a buffered message's ack-wait clock is already running while it waits behind about four actions per worker, so with actions slower than about `ackWaitTimeout` ÷ 5 (6s at the default), lower this or raise `ackWaitTimeout`. |
 | `fetchTimeout` | duration | `5s` | `> 0` | Pull fetch timeout. |
 | `maxAckPending` | int | 4 × (`fetchBatchSize` + `workerCount`) | `1`–`100000` | Max unacknowledged messages per consumer. One instance holds its buffer plus one message in each worker (`fetchBatchSize` + `workerCount`, 320 at the defaults). The limit belongs to the consumer, so instances sharing one (same `consumerPrefix`) share it. The default leaves room for four. For more, set it to instances × (`fetchBatchSize` + `workerCount`). Set lower and workers sit idle waiting for the server. |
 | `ackWaitTimeout` | duration | `30s` | — | Time JetStream waits for an ACK before redelivering. Also the deadline for a message's actions, HTTP retries included — actions still running when it expires are cancelled and the message is NAK'd. |
 | `maxDeliver` | int | `3` | `≥ 1` | Max delivery attempts before JetStream stops redelivering (see [Dead-letter behavior](#dead-letter-behavior)). |
-| `deliverPolicy` | string | `"new"` | `all`, `new`, `last`, `by_start_time`, `by_start_sequence` | Where a new consumer starts reading. |
+| `deliverPolicy` | string | `"new"` | `all`, `new`, `last` | Where a new consumer starts reading. |
 | `replayPolicy` | string | `"instant"` | `instant`, `original` | Replay pacing. |
+
+#### Which stream a trigger reads from
+
+The router finds the stream for each JetStream trigger by its subject. The stream that owns the subject always wins; a mirror or sourced stream is used only when no primary stream in the account captures the subject. Adding a mirror therefore never moves an existing consumer off its primary. If the stream captures only part of a wildcard trigger, the router starts and logs a warning.
 
 #### Running far from NATS
 
@@ -232,7 +226,7 @@ http:
 | `inboundWorkerCount` | int | `64` | `1`–`2500` | Workers draining the fire-and-forget webhook queue. |
 | `inboundQueueSize` | int | `1000` | `1`–`100000` | Buffered webhook queue depth. A full queue returns `503` on non-synchronous routes. |
 
-Inbound request bodies are hard-capped at **10 MB** (`io.LimitReader`); anything beyond is truncated. This is a fixed safeguard, not configurable.
+Inbound request bodies are hard-capped at **10 MB**; a larger request gets a `413` and no rule runs. This is a fixed safeguard, not configurable.
 
 > **TLS / HTTPS:** the inbound server speaks **plain HTTP only** — there are no `tls` fields here by design. Terminate TLS at a reverse proxy or load balancer (nginx, Caddy, Envoy, an ALB/NLB, an ingress controller) in front of the gateway. See [02 Gateway — TLS termination](./02-gateway.md#tls--https-termination).
 

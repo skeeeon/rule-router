@@ -161,6 +161,14 @@ func parseFlags() (*config.Config, string) {
 
 	// Overrides come from RR_* environment variables (e.g. RR_NATS_URLS,
 	// RR_LOGGING_LEVEL), layered over the config file in config.Load.
+	// The default file may be absent, but one that was asked for by name must
+	// exist: a typo must not start the router on defaults.
+	if _, err := os.Stat(*configPath); err != nil {
+		if flag.CommandLine.Changed("config") {
+			logger.NewBootstrap().Fatal("cannot read the config file given by --config", "error", err)
+		}
+		logger.NewBootstrap().Info("no config file, using defaults and RR_* variables", "path", *configPath)
+	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		logger.NewBootstrap().Fatal("failed to load config", "error", err)

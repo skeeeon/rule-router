@@ -6,9 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	json "github.com/goccy/go-json"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +18,6 @@ import (
 const (
 	// kvLookupTimeout is the maximum time to wait for a KV store lookup
 	kvLookupTimeout = 5 * time.Second
-)
-
-// Pre-compiled regex for variable substitution in KV fields
-var (
-	kvVariablePattern = regexp.MustCompile(`\{([^}]+)\}`)
 )
 
 // maxParseCacheSize bounds the parsed-field cache. Static KV specs
@@ -91,7 +83,8 @@ func NewKVContext(stores KVStores, logger *logger.Logger, localCache *LocalKVCac
 	return kvCtx
 }
 
-// Field retrieves a value from KV store (cache first, then NATS KV fallback)
+// Field retrieves a value from KV store (cache first, then NATS KV fallback).
+// Nested variables must already be expanded; see EvaluationContext.ResolveValue.
 // Supports format: "@kv.bucket_name.key_name[:json.path.to.field]"
 // The colon (:) delimiter is now optional.
 // Returns the value and whether it was found successfully
@@ -139,40 +132,6 @@ func (kv *KVContext) Field(field string) (any, bool) {
 	return kv.getFromNATSKV(bucket, key, jsonPath)
 }
 
-// FieldWithContext retrieves a value with variable substitution support
-// Now properly handles missing variables by returning empty strings
-func (kv *KVContext) FieldWithContext(field string, msgData map[string]any, timeCtx *TimeContext, subjectCtx *SubjectContext) (any, bool) {
-	// First resolve any variables in the field specification
-	resolvedField, hasUnresolvedVars, err := kv.resolveVariablesEnhanced(field, msgData, timeCtx, subjectCtx)
-	if err != nil {
-		kv.logger.Debug("failed to resolve variables in KV field", "field", field, "error", err)
-		return "", false // Return empty string for template processing
-	}
-
-	// If variables couldn't be resolved, return empty string
-	if hasUnresolvedVars {
-		kv.logger.Debug("KV field has unresolved variables, returning empty",
-			"original", field,
-			"resolved", resolvedField)
-		return "", false
-	}
-
-	kv.logger.Debug("resolved KV field variables", "original", field, "resolved", resolvedField)
-
-	// Now do the actual KV lookup (cache first, then NATS KV fallback)
-	value, found := kv.Field(resolvedField)
-
-	// If KV lookup fails, return empty string (not nil)
-	if !found {
-		kv.logger.Debug("KV lookup failed after variable resolution",
-			"resolvedField", resolvedField,
-			"originalField", field)
-		return "", false
-	}
-
-	return value, true
-}
-
 // getFromNATSKV performs direct NATS KV lookup (fallback when cache misses)
 func (kv *KVContext) getFromNATSKV(bucket, key string, jsonPath []string) (any, bool) {
 	// Check if the bucket exists in our configured stores
@@ -212,23 +171,11 @@ func (kv *KVContext) getFromNATSKV(bucket, key string, jsonPath []string) (any, 
 		return nil, false
 	}
 
-	// Get the raw value
-	rawValue := entry.Value()
-
-	// Parse as JSON and traverse the path using shared traverser
-	var jsonObj any
-	if err := json.Unmarshal(rawValue, &jsonObj); err != nil {
-		kv.logger.Warn("failed to parse JSON from KV value",
-			"bucket", bucket,
-			"key", key,
-			"error", err,
-			"impact", "KV lookup will fail")
-		return nil, false
-	}
+	value := DecodeKVValue(entry.Value())
 
 	// Populate the cache after a successful lazy-load
 	if kv.localCache != nil && kv.localCache.IsEnabled() {
-		kv.localCache.Set(bucket, key, jsonObj)
+		kv.localCache.Set(bucket, key, value)
 		kv.logger.Debug("populated KV cache on first read (lazy-load)", "bucket", bucket, "key", key)
 	}
 
@@ -237,11 +184,11 @@ func (kv *KVContext) getFromNATSKV(bucket, key string, jsonPath []string) (any, 
 		kv.logger.Debug("KV lookup returning entire value (no path)",
 			"bucket", bucket,
 			"key", key,
-			"valueType", fmt.Sprintf("%T", jsonObj))
-		return jsonObj, true
+			"valueType", fmt.Sprintf("%T", value))
+		return value, true
 	}
 
-	value, err := kv.traverser.TraversePath(jsonObj, jsonPath)
+	value, err = kv.traverser.TraversePath(value, jsonPath)
 	if err != nil {
 		kv.logger.Warn("JSON path traversal failed on NATS value",
 			"bucket", bucket,
@@ -361,94 +308,6 @@ func (kv *KVContext) parseKVFieldUncached(field string) (bucket, key string, jso
 	return bucket, key, jsonPath, nil
 }
 
-// resolveVariablesEnhanced replaces {variable} placeholders with better error handling
-func (kv *KVContext) resolveVariablesEnhanced(field string, msgData map[string]any, timeCtx *TimeContext, subjectCtx *SubjectContext) (string, bool, error) {
-	if !strings.Contains(field, "{") {
-		// No variables to resolve
-		return field, false, nil
-	}
-
-	result := field
-	hasUnresolvedVars := false
-
-	// Replace all {variable} patterns
-	result = kvVariablePattern.ReplaceAllStringFunc(result, func(match string) string {
-		varName := match[1 : len(match)-1] // Remove { and }
-
-		kv.logger.Debug("resolving KV variable", "variable", varName, "inField", field)
-
-		// Try to resolve the variable from different contexts
-		if value, found := kv.resolveVariable(varName, msgData, timeCtx, subjectCtx); found {
-			strValue := kv.convertToString(value)
-			kv.logger.Debug("resolved KV variable", "variable", varName, "value", strValue)
-			return strValue
-		}
-
-		// Mark as unresolved instead of returning original
-		kv.logger.Debug("KV variable not found", "variable", varName)
-		hasUnresolvedVars = true
-		return "" // Return empty string for missing variables
-	})
-
-	return result, hasUnresolvedVars, nil
-}
-
-// resolveVariable resolves a single variable from available contexts
-func (kv *KVContext) resolveVariable(varName string, msgData map[string]any, timeCtx *TimeContext, subjectCtx *SubjectContext) (any, bool) {
-	// Check if it's a system field (time, subject)
-	if strings.HasPrefix(varName, "@") {
-		// System field resolution
-		if strings.HasPrefix(varName, "@subject") {
-			if subjectCtx == nil {
-				return nil, false
-			}
-			return subjectCtx.Field(varName)
-		}
-		if strings.HasPrefix(varName, "@time") || strings.HasPrefix(varName, "@date") || strings.HasPrefix(varName, "@timestamp") {
-			if timeCtx == nil {
-				return nil, false
-			}
-			return timeCtx.Field(varName)
-		}
-		return nil, false
-	}
-
-	// Regular message field - use shared traverser for consistent behavior
-	path := strings.Split(varName, ".")
-	value, err := kv.traverser.TraversePath(msgData, path)
-	if err != nil {
-		return nil, false
-	}
-	return value, true
-}
-
-// convertToString with better handling of edge cases
-func (kv *KVContext) convertToString(value any) string {
-	switch v := value.(type) {
-	case string:
-		return v
-	case json.Number:
-		return v.String()
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(v)
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case bool:
-		return strconv.FormatBool(v)
-	case nil:
-		return "" // Return empty string for nil, not "null"
-	default:
-		// For complex types, marshal to JSON
-		if jsonBytes, err := json.Marshal(v); err == nil {
-			return string(jsonBytes)
-		}
-		// Final fallback
-		return fmt.Sprintf("%v", v)
-	}
-}
-
 // getBucketNames returns a list of configured bucket names for logging
 func (kv *KVContext) getBucketNames() []string {
 	names := make([]string, 0, len(kv.stores))
@@ -461,32 +320,4 @@ func (kv *KVContext) getBucketNames() []string {
 // Buckets returns the names of all configured KV buckets
 func (kv *KVContext) Buckets() []string {
 	return kv.getBucketNames()
-}
-
-// HasBucket checks if a specific bucket is configured
-func (kv *KVContext) HasBucket(bucketName string) bool {
-	_, exists := kv.stores[bucketName]
-	return exists
-}
-
-// Stats returns basic statistics about the KV context
-func (kv *KVContext) Stats() map[string]any {
-	stats := map[string]any{
-		"bucket_count":         len(kv.stores),
-		"bucket_names":         kv.getBucketNames(),
-		"initialized":          true,
-		"syntax":               "colon_delimiter",
-		"json_path_support":    true,
-		"array_access_support": true,
-		"variable_resolution":  "enhanced",
-	}
-
-	// Add local cache stats if available
-	if kv.localCache != nil {
-		stats["local_cache"] = kv.localCache.Stats()
-	} else {
-		stats["local_cache"] = "disabled"
-	}
-
-	return stats
 }

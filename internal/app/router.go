@@ -100,11 +100,6 @@ func (app *RouterApp) Run(ctx context.Context) error {
 
 	app.logger.Info("all subscriptions active and processing messages")
 
-	// Update metrics
-	if app.metrics != nil {
-		app.metrics.SetRulesActive(float64(len(allRules)))
-	}
-
 	// Wait for shutdown signal
 	<-ctx.Done()
 	app.logger.Info("shutting down gracefully...")

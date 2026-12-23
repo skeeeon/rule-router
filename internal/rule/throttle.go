@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// sweepInterval bounds how often Allow walks the state map to evict expired
-// entries. Eviction is opportunistic (piggybacked on Allow) rather than run on
+// sweepInterval bounds how often Claim walks the state map to evict expired
+// entries. Eviction is opportunistic (piggybacked on Claim) rather than run on
 // a background goroutine, since the Processor — and this ThrottleManager — is
 // recreated on reload and a goroutine would need separate lifecycle management.
 const sweepInterval = 5 * time.Minute
@@ -20,36 +20,53 @@ const sweepInterval = 5 * time.Minute
 //
 // Each entry stores the moment its suppression window expires. High-cardinality
 // keys (e.g. templated by order/device ID) would otherwise accumulate forever,
-// so Allow periodically sweeps and drops expired entries.
+// so Claim periodically sweeps and drops expired entries.
 type ThrottleManager struct {
 	mu        sync.Mutex
-	expiry    map[string]time.Time
+	windows   map[string]*throttleWindow
 	lastSweep time.Time
+}
+
+// throttleWindow is one open suppression window. Held by pointer so a release
+// can tell the window it opened from a later one under the same key.
+type throttleWindow struct {
+	expires time.Time
 }
 
 // NewThrottleManager creates a new ThrottleManager.
 func NewThrottleManager() *ThrottleManager {
 	return &ThrottleManager{
-		expiry:    make(map[string]time.Time),
+		windows:   make(map[string]*throttleWindow),
 		lastSweep: time.Now(),
 	}
 }
 
-// Allow checks whether a message should be allowed through.
-// Returns true if this is the first occurrence or the window has elapsed.
-// Returns false if we're still within the suppression window.
-func (tm *ThrottleManager) Allow(key string, window time.Duration) bool {
+// Claim opens a window for key, or reports false if one is already open.
+//
+// The caller must call release if what the window was opened for then fails. A
+// window that stayed open would suppress the failed message's own redelivery,
+// and every later message until it expired, so nothing would get through at
+// all. Calling release more than once, or after the window expired, is harmless.
+func (tm *ThrottleManager) Claim(key string, window time.Duration) (release func(), ok bool) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
 	now := time.Now()
 	tm.sweepExpired(now)
 
-	if exp, ok := tm.expiry[key]; ok && now.Before(exp) {
-		return false
+	if w, open := tm.windows[key]; open && now.Before(w.expires) {
+		return nil, false
 	}
-	tm.expiry[key] = now.Add(window)
-	return true
+	w := &throttleWindow{expires: now.Add(window)}
+	tm.windows[key] = w
+
+	return func() {
+		tm.mu.Lock()
+		defer tm.mu.Unlock()
+		if tm.windows[key] == w {
+			delete(tm.windows, key)
+		}
+	}, true
 }
 
 // sweepExpired drops entries whose suppression window has elapsed. It runs at
@@ -58,9 +75,9 @@ func (tm *ThrottleManager) sweepExpired(now time.Time) {
 	if now.Sub(tm.lastSweep) < sweepInterval {
 		return
 	}
-	for k, exp := range tm.expiry {
-		if !now.Before(exp) {
-			delete(tm.expiry, k)
+	for k, w := range tm.windows {
+		if !now.Before(w.expires) {
+			delete(tm.windows, k)
 		}
 	}
 	tm.lastSweep = now

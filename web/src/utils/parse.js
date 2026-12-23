@@ -65,8 +65,9 @@ function rawToRule(raw, file) {
   return rule
 }
 
-// rawToThrottle reads a throttle block off a trigger or action, accepting the
-// deprecated `debounce` spelling the same way the Go loader does. Returns null
+// rawToThrottle reads a throttle block off a trigger or action. The Go loader
+// refuses the former name `debounce`; reading it here means that opening an old
+// rule in the builder and saving it fixes it. Returns null
 // when neither is present. `owner` is the raw trigger/action object.
 function rawToThrottle(owner) {
   const raw = owner?.throttle || owner?.debounce

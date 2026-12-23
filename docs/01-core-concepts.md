@@ -82,6 +82,8 @@ trigger:
     method: "POST"             # Optional, defaults to all methods
 ```
 
+Each rule fires once per message, including when several rules' subjects overlap: a message on `sensors.temp` runs a rule on `sensors.>` and a rule on `sensors.temp` once each.
+
 HTTP paths support the same wildcard syntax as NATS subjects, with `/` as the separator: `*` matches one segment, `>` matches one or more trailing segments and must be the final segment. Exact and wildcard rules both fire when both match. See [02 Gateway — Path matching](./02-gateway.md#path-matching) for details.
 
 Trigger subjects and paths are matched literally — templates are never expanded in a trigger. A `{` or `}` in `trigger.nats.subject` or `trigger.http.path` is a load error: `events.location.{user_id}` would otherwise subscribe to the literal token `{user_id}` and never fire. Use a wildcard and read the token in the action instead — `events.location.*` with `{@subject.2}` (or `{@path.N}` for an HTTP path). The error message spells out that rewrite.
@@ -436,7 +438,7 @@ Given an input message `{"customer_id": "c1", "amount": 99.50, "items": [...]}`,
 
 Rules support an optional `throttle` block to limit how often something happens. It goes on an action (the common case) or on a trigger (a narrow case — see the warning below).
 
-> **Renamed.** This block used to be called `debounce`. The old spelling still loads and behaves identically, but logs a deprecation warning at startup; setting both `throttle` and `debounce` on the same trigger or action is an error. The name changed because the default behaviour is a leading-edge rate limit, not a debounce — and `mode: trailing` now provides the actual debounce.
+> **Renamed.** This block used to be called `debounce`. A rule that still uses the old name fails to load; rename the block, the settings inside are the same. The name changed because the default behaviour is a leading-edge rate limit, not a debounce — and `mode: trailing` now provides the actual debounce.
 
 ### Modes
 
@@ -455,6 +457,8 @@ action:
       mode: leading         # default; may be omitted
       key: "{@subject.2}"   # one window per room
 ```
+
+A leading window counts only actions that worked. If the action fails, the window reopens, so the retry (or the next match) goes through instead of being suppressed. A throttle therefore does not shield an endpoint that is failing.
 
 Neither mode subsumes the other. Leading gives you the earliest value with no delay; trailing gives you the settled value at the cost of delay. Pick by asking whether the *first* or the *final* value of a burst is the one that matters.
 

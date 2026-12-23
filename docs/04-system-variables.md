@@ -112,6 +112,8 @@ field: "{@kv.users.{user_id}:permissions}"
 field: "{@kv.config.app:database.connection.host}"
 ```
 
+Any variable can be nested in the key, in conditions and payloads alike: `{@kv.access_control.{@signature.pubkey}:active}`. If a nested variable does not resolve, the lookup counts as missing. Nested values are inserted as plain text and never expanded again, and a value containing `:` does not resolve, because `:` separates the key from the JSON path.
+
 ## Cryptographic Signatures
 
 | Variable | Description | Example Value |

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 )
 
 // WildcardType represents the type of token in a pattern
@@ -35,14 +34,6 @@ type PatternMatcher struct {
 	isPattern bool
 }
 
-// PatternCache provides optional caching for frequently matched subjects
-type PatternCache struct {
-	cache   map[string]bool
-	mu      sync.RWMutex
-	maxSize int
-	enabled bool
-}
-
 // NewPatternMatcher creates a new pattern matcher for the given pattern
 func NewPatternMatcher(pattern string) (*PatternMatcher, error) {
 	if err := ValidatePattern(pattern); err != nil {
@@ -68,16 +59,6 @@ func newPatternMatcherFromTokens(pattern string, tokens []string) *PatternMatche
 	}
 
 	return pm
-}
-
-// IsPattern returns true if this contains wildcards
-func (pm *PatternMatcher) IsPattern() bool {
-	return pm.isPattern
-}
-
-// Pattern returns the original pattern string
-func (pm *PatternMatcher) Pattern() string {
-	return pm.pattern
 }
 
 // Match checks if the given subject matches this pattern
@@ -266,73 +247,4 @@ func tokensContainWildcards(tokens []string) bool {
 		}
 	}
 	return false
-}
-
-// NewPatternCache creates a new pattern cache
-func NewPatternCache(maxSize int) *PatternCache {
-	return &PatternCache{
-		cache:   make(map[string]bool),
-		maxSize: maxSize,
-		enabled: maxSize > 0,
-	}
-}
-
-// Get retrieves a cached result
-func (pc *PatternCache) Get(subject string) (bool, bool) {
-	if !pc.enabled {
-		return false, false
-	}
-
-	pc.mu.RLock()
-	defer pc.mu.RUnlock()
-	result, exists := pc.cache[subject]
-	return result, exists
-}
-
-// Set stores a result in the cache
-func (pc *PatternCache) Set(subject string, matches bool) {
-	if !pc.enabled {
-		return
-	}
-
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-
-	// Simple eviction: clear cache when full
-	if len(pc.cache) >= pc.maxSize {
-		pc.cache = make(map[string]bool)
-	}
-
-	pc.cache[subject] = matches
-}
-
-// Clear empties the cache
-func (pc *PatternCache) Clear() {
-	if !pc.enabled {
-		return
-	}
-
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-	pc.cache = make(map[string]bool)
-}
-
-// Stats returns cache statistics
-func (pc *PatternCache) Stats() map[string]int {
-	pc.mu.RLock()
-	defer pc.mu.RUnlock()
-
-	return map[string]int{
-		"size":    len(pc.cache),
-		"maxSize": pc.maxSize,
-		"enabled": boolToInt(pc.enabled),
-	}
-}
-
-// boolToInt converts bool to int for stats
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

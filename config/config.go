@@ -10,6 +10,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -352,7 +353,27 @@ type VerificationConfig struct {
 	SignatureHeader string `json:"signatureHeader" yaml:"signatureHeader" mapstructure:"signatureHeader"`
 }
 
-// Load reads configuration using Viper, supporting file, env vars, and flags.
+// settingKeys lists the dotted key of every setting in t that one environment
+// variable can hold: scalars and string lists. A list of objects (kv.buckets)
+// has no such form and comes from the file only.
+func settingKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+	for i := range t.NumField() {
+		field := t.Field(i)
+		key := prefix + field.Tag.Get("mapstructure")
+		switch {
+		case field.Type.Kind() == reflect.Struct:
+			keys = append(keys, settingKeys(field.Type, key+".")...)
+		case field.Type.Kind() == reflect.Slice && field.Type.Elem().Kind() == reflect.Struct:
+		default:
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// Load reads the configuration file at path, if there is one, and layers RR_*
+// environment variables over it.
 func Load(path string) (*Config, error) {
 	v := viper.New()
 
@@ -366,28 +387,16 @@ func Load(path string) (*Config, error) {
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_")) // Allows RR_HTTP_SERVER_ADDRESS
 
-	// AutomaticEnv only resolves keys Viper already knows about. Defaults here are
-	// applied by mutating the struct (setDefaults), so a key absent from the config
-	// file is unknown to Viper and its RR_* var would be silently ignored. Bind the
-	// keys we document as env-overridable so they work even with no value in the
-	// file (credentials, feature flags, etc.).
-	for _, key := range []string{
-		"code",
-		"features.router", "features.gateway", "features.scheduler",
-		"nats.urls", "nats.username", "nats.password", "nats.token",
-		"nats.consumers.workerCount", "nats.consumers.fetchBatchSize", "nats.consumers.maxAckPending",
-		"logging.level",
-		"metrics.enabled", "metrics.address", "metrics.path", "metrics.pprof",
-	} {
-		_ = v.BindEnv(key)
+	// AutomaticEnv only resolves keys Viper already knows about, which are the
+	// ones in the file: defaults here are applied to the struct (setDefaults),
+	// not to Viper. Bind every setting so its RR_* variable always works.
+	for _, key := range settingKeys(reflect.TypeFor[Config](), "") {
+		_ = v.BindEnv(key) // errors only when called without a key
 	}
 
-	// Read the configuration file
-	if err := v.ReadInConfig(); err != nil {
-		// It's okay if the config file doesn't exist, we can rely on env vars/flags
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			return nil, fmt.Errorf("failed to read config file: %w", err)
-		}
+	// The file is optional: defaults and RR_* variables can be all there is.
+	if err := v.ReadInConfig(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
 	var config Config
@@ -675,10 +684,10 @@ func validateConfig(cfg *Config) error {
 	}
 
 	validDeliverPolicies := map[string]bool{
-		"all": true, "new": true, "last": true, "by_start_time": true, "by_start_sequence": true,
+		"all": true, "new": true, "last": true,
 	}
 	if !validDeliverPolicies[cfg.NATS.Consumers.DeliverPolicy] {
-		return fmt.Errorf("invalid deliver policy: %s", cfg.NATS.Consumers.DeliverPolicy)
+		return fmt.Errorf("invalid deliver policy: %s (use all, new or last)", cfg.NATS.Consumers.DeliverPolicy)
 	}
 
 	validReplayPolicies := map[string]bool{"instant": true, "original": true}

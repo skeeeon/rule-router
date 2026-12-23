@@ -1784,7 +1784,7 @@ func TestThrottle_Validation(t *testing.T) {
 			shouldPass: true,
 		},
 		{
-			name: "deprecated debounce alias still loads on trigger",
+			name: "debounce is rejected on trigger",
 			ruleContent: `
 - trigger:
     nats:
@@ -1795,10 +1795,11 @@ func TestThrottle_Validation(t *testing.T) {
     nats:
       subject: alerts.temperature
       payload: '{"temp": "{temperature}"}'`,
-			shouldPass: true,
+			shouldPass: false,
+			errMsg:     "trigger.nats: 'debounce' was renamed; use 'throttle'",
 		},
 		{
-			name: "deprecated debounce alias still loads on action",
+			name: "debounce is rejected on action",
 			ruleContent: `
 - trigger:
     nats:
@@ -1809,7 +1810,8 @@ func TestThrottle_Validation(t *testing.T) {
       payload: '{"temp": "{temperature}"}'
       debounce:
         window: "30s"`,
-			shouldPass: true,
+			shouldPass: false,
+			errMsg:     "action.nats: 'debounce' was renamed; use 'throttle'",
 		},
 		{
 			name: "throttle and debounce together is rejected",
@@ -1826,7 +1828,7 @@ func TestThrottle_Validation(t *testing.T) {
       subject: alerts.temperature
       payload: '{"temp": "{temperature}"}'`,
 			shouldPass: false,
-			errMsg:     "cannot set both 'throttle' and the deprecated 'debounce'",
+			errMsg:     "'debounce' was renamed",
 		},
 		{
 			name: "trailing mode rejected on NATS trigger",
@@ -1975,53 +1977,6 @@ func TestThrottle_Validation(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestThrottle_DeprecatedAliasFoldsOntoThrottle verifies the legacy `debounce`
-// key is moved onto Throttle at load time, so nothing downstream reads it.
-func TestThrottle_DeprecatedAliasFoldsOntoThrottle(t *testing.T) {
-	loader := newTestLoader()
-	tempDir := t.TempDir()
-	createTempRuleFile(t, tempDir, "test.yaml", `
-- trigger:
-    nats:
-      subject: sensors.temperature.>
-      debounce:
-        window: "5s"
-        key: "{@subject.2}"
-  action:
-    nats:
-      subject: alerts.temperature
-      payload: '{"temp": "{temperature}"}'
-      debounce:
-        window: "30s"`)
-
-	rules, err := loader.LoadFromDirectory(tempDir)
-	if err != nil {
-		t.Fatalf("expected deprecated debounce block to load, got: %v", err)
-	}
-	if len(rules) != 1 {
-		t.Fatalf("expected 1 rule, got %d", len(rules))
-	}
-
-	trig := rules[0].Trigger.NATS
-	if trig.Debounce != nil {
-		t.Error("trigger Debounce should be cleared after normalization")
-	}
-	if trig.Throttle == nil {
-		t.Fatal("trigger Throttle should be populated from the deprecated debounce block")
-	}
-	if trig.Throttle.Window != "5s" || trig.Throttle.Key != "{@subject.2}" {
-		t.Errorf("trigger throttle not carried over: %+v", trig.Throttle)
-	}
-
-	act := rules[0].Action.NATS
-	if act.Debounce != nil {
-		t.Error("action Debounce should be cleared after normalization")
-	}
-	if act.Throttle == nil || act.Throttle.Window != "30s" {
-		t.Errorf("action throttle not carried over: %+v", act.Throttle)
 	}
 }
 

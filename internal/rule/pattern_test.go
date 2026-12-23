@@ -344,50 +344,6 @@ func TestValidatePattern(t *testing.T) {
 	}
 }
 
-// TestPatternMatcher_IsPattern tests pattern detection
-func TestPatternMatcher_IsPattern(t *testing.T) {
-	tests := []struct {
-		name    string
-		pattern string
-		want    bool
-	}{
-		{
-			name:    "exact match is not pattern",
-			pattern: "sensors.temperature",
-			want:    false,
-		},
-		{
-			name:    "single wildcard is pattern",
-			pattern: "sensors.*",
-			want:    true,
-		},
-		{
-			name:    "greedy wildcard is pattern",
-			pattern: "sensors.>",
-			want:    true,
-		},
-		{
-			name:    "mixed wildcards is pattern",
-			pattern: "building.*.>",
-			want:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			matcher, err := NewPatternMatcher(tt.pattern)
-			if err != nil {
-				t.Fatalf("NewPatternMatcher() error = %v", err)
-			}
-
-			got := matcher.IsPattern()
-			if got != tt.want {
-				t.Errorf("IsPattern() = %v, want %v (pattern: %s)", got, tt.want, tt.pattern)
-			}
-		})
-	}
-}
-
 // TestPatternMatcher_EdgeCases tests boundary conditions and edge cases
 func TestPatternMatcher_EdgeCases(t *testing.T) {
 	tests := []struct {

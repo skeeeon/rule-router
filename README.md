@@ -343,6 +343,7 @@ All features expose a shared Prometheus metrics endpoint (default `:2112`). The 
 *   `messages_total`: Total messages processed by status.
 *   `rule_matches_total`: Total number of times any rule has matched.
 *   `actions_total`: Total actions executed by status.
+*   `rules_active`: Number of rules currently loaded.
 
 **Array Operations** (the `rule_file` label carries the action type, `nats` or `http`):
 *   `foreach_iterations_total{rule_file="..."}`: Array elements visited in forEach operations.
@@ -359,7 +360,6 @@ All features expose a shared Prometheus metrics endpoint (default `:2112`). The 
 
 **Scheduler:**
 *   `scheduler_job_runs_total`: Scheduled fires by cron expression and outcome (`singleton_rescheduled` = dropped because the previous run was still going).
-*   `rules_active`: Number of schedule rules registered.
 *   `action_publish_failures_total`: Failed scheduled publish attempts.
 
 **Auth Manager:**

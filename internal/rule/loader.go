@@ -166,10 +166,8 @@ func (l *Loader) ParseAndValidateYAML(data []byte, source string) ([]Rule, error
 		"source", source,
 		"ruleCount", len(rules))
 
-	// Fold the deprecated `debounce` spelling onto `throttle` before anything
-	// else reads it, so env expansion and validation only ever see one field.
 	for i := range rules {
-		if err := l.normalizeThrottle(&rules[i], source, i); err != nil {
+		if err := rejectDebounce(&rules[i]); err != nil {
 			return nil, fmt.Errorf("%s in %s: %w", ruleLabel(i, &rules[i]), source, err)
 		}
 	}
@@ -227,49 +225,24 @@ func ruleLabel(i int, r *Rule) string {
 	return fmt.Sprintf("rule %d (%q)", i, r.Name)
 }
 
-// normalizeThrottle folds the deprecated `debounce` block onto `throttle` on
-// every trigger and action that supports it. Setting both is an error rather
-// than a silent precedence rule, since which one wins would be a coin flip to
-// the reader. Called once per rule before env expansion and validation, so
-// everything downstream only has to know about Throttle.
-func (l *Loader) normalizeThrottle(rule *Rule, filePath string, ruleIndex int) error {
-	fold := func(throttle, debounce **ThrottleConfig, location string) error {
-		if *debounce == nil {
-			return nil
-		}
-		if *throttle != nil {
-			return fmt.Errorf("%s: cannot set both 'throttle' and the deprecated 'debounce' — remove 'debounce'", location)
-		}
-		*throttle = *debounce
-		*debounce = nil
-		l.logger.Warn("rule uses deprecated 'debounce' block; rename it to 'throttle'",
-			"location", location,
-			"file", filePath,
-			"ruleIndex", ruleIndex)
+// rejectDebounce refuses the former name of the `throttle` block. The YAML
+// parser ignores unknown keys, so without this an old rule would load and run
+// with no throttle at all.
+func rejectDebounce(r *Rule) error {
+	var location string
+	switch {
+	case r.Trigger.NATS != nil && r.Trigger.NATS.Debounce != nil:
+		location = "trigger.nats"
+	case r.Trigger.HTTP != nil && r.Trigger.HTTP.Debounce != nil:
+		location = "trigger.http"
+	case r.Action.NATS != nil && r.Action.NATS.Debounce != nil:
+		location = "action.nats"
+	case r.Action.HTTP != nil && r.Action.HTTP.Debounce != nil:
+		location = "action.http"
+	default:
 		return nil
 	}
-
-	if t := rule.Trigger.NATS; t != nil {
-		if err := fold(&t.Throttle, &t.Debounce, "trigger.nats"); err != nil {
-			return err
-		}
-	}
-	if t := rule.Trigger.HTTP; t != nil {
-		if err := fold(&t.Throttle, &t.Debounce, "trigger.http"); err != nil {
-			return err
-		}
-	}
-	if a := rule.Action.NATS; a != nil {
-		if err := fold(&a.Throttle, &a.Debounce, "action.nats"); err != nil {
-			return err
-		}
-	}
-	if a := rule.Action.HTTP; a != nil {
-		if err := fold(&a.Throttle, &a.Debounce, "action.http"); err != nil {
-			return err
-		}
-	}
-	return nil
+	return fmt.Errorf("%s: 'debounce' was renamed; use 'throttle' instead (the settings inside are the same)", location)
 }
 
 // expandEnvironmentVariables expands ${VAR_NAME} placeholders in a rule

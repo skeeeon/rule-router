@@ -49,7 +49,7 @@ One trap that looks like a broken condition: **`neq`, `not_in`, and `not_contain
 
 ### 4. Is a throttle suppressing it?
 
-If a rule has a `throttle` block (or the deprecated `debounce` spelling), a leading-mode window fires the first message immediately and silently skips the rest. Check the key — without one, all messages share a single window per rule.
+If a rule has a `throttle` block, a leading-mode window fires the first message immediately and silently skips the rest. Check the key — without one, all messages share a single window per rule.
 
 The `throttle_suppressed_total` Prometheus metric counts leading-mode suppressions (labeled by `phase` = `trigger` | `action`).
 
@@ -97,8 +97,8 @@ Note that a query string never affects *routing* — if the path matches, the ru
 1. **Bucket isn't listed in config.** Confirm the bucket is under `kv.buckets`. If you're using local caching (`kv.localCache.enabled`), the bucket also needs to be cacheable.
 2. **Key doesn't exist** in the bucket. `nats kv get <bucket> <key>` to check.
 3. **JSON path syntax is off.** The colon separates the key from the path: `bucket.{var}:json.path`. The bucket name ends at the first dot, so a key with dots is fine — the colon is what divides key from path.
-4. **The KV value isn't JSON** but you used a JSON path. Without a colon, the whole value is returned as a string.
-5. **Template substitution inside the key didn't resolve.** If `{customer_id}` isn't in the message, `{@kv.customers.{customer_id}:tier}` becomes `{@kv.customers.:tier}` and looks up an empty key.
+4. **The KV value isn't JSON** but you used a JSON path. Without a colon, the whole value is returned as a string, with the local cache on or off.
+5. **Template substitution inside the key didn't resolve.** If `{customer_id}` isn't in the message, `{@kv.customers.{customer_id}:tier}` counts as missing. The same happens if the value contains a `:`.
 
 In a payload template a missing KV value renders as an empty string. In a condition it counts as missing, so every comparison on it is `false` — silently. Add an `exists` check first if missing-vs-mismatched matters, or a `not_exists` rule to handle the miss explicitly:
 

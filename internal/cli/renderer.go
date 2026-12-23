@@ -1,13 +1,10 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
-	"text/template"
 
 	"rule-router/cmd/rule-cli/templates"
 )
@@ -60,51 +57,4 @@ func (r *Renderer) TemplateContent(templateName string) (string, error) {
 		}
 	}
 	return string(content), nil
-}
-
-// RenderTemplate generates a rule file from a template.
-func (r *Renderer) RenderTemplate(templateName, outputPath string) error {
-	content, err := r.TemplateContent(templateName)
-	if err != nil {
-		return err
-	}
-
-	// Check if the file already exists before writing.
-	if _, err := os.Stat(outputPath); err == nil {
-		fmt.Printf("File %q already exists. Overwrite? (y/N): ", outputPath)
-		var response string
-		fmt.Scanln(&response)
-		if strings.ToLower(strings.TrimSpace(response)) != "y" {
-			fmt.Println("Cancelled.")
-			return nil
-		}
-	}
-
-	err = os.WriteFile(outputPath, []byte(content), 0644)
-	if err != nil {
-		return fmt.Errorf("failed to write rule file %q: %w", outputPath, err)
-	}
-
-	fmt.Printf("✓ Success! Rule file %q created from template %q.\n", outputPath, templateName)
-	return nil
-}
-
-// RenderTemplateWithData renders a template with provided data.
-func (r *Renderer) RenderTemplateWithData(templateName string, data map[string]string) (string, error) {
-	content, err := r.TemplateContent(templateName)
-	if err != nil {
-		return "", err
-	}
-
-	tmpl, err := template.New(templateName).Parse(content)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse template: %w", err)
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("failed to execute template: %w", err)
-	}
-
-	return buf.String(), nil
 }

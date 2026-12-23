@@ -55,8 +55,8 @@ The core of the system. Key types and flow:
 
 1. **Loader** parses YAML rules from filesystem or NATS KV bucket. `${VAR}` env expansion is **file rules only**: the KV-mode loader (`builder.go::WithKVRuleProcessor`) and `rule-cli kv push` call `Loader.DisallowEnv()`, which makes the same expansion walk reject any `${VAR}` instead of expanding it. Anyone who can write the rule bucket can author KV rules, so expanding would hand them the router's whole environment; rejecting rather than leaving `"${X}"` in place keeps it from quietly becoming a literal HMAC secret. Keep any new expanded field inside that walk so both modes see it.
 2. **Index** maps NATS subject patterns to rules for O(1) lookup. Wildcard patterns (`*`, `>`) compile through `pattern.go`; HTTP path patterns reuse the same machinery via `path_matcher.go` (slash-separated).
-3. **Processor** orchestrates rule evaluation on incoming messages
-4. **Evaluator** resolves template variables and checks condition operators (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `not_contains`, `in`, `not_in`, `exists`, `not_exists`, `recent`, `any`, `all`, `none` — the single list lives in `operators.go`); `condition_resolver.go` holds shared helpers
+3. **Processor** orchestrates rule evaluation on incoming messages. Live deliveries go through `ProcessForSubscription`, which runs only the rules declared on that subscription's trigger subject (`natsByTrigger`, or the KV rule set); pattern-matching the message subject there would fire overlapping rules once per subscription. `ProcessNATS` does match by pattern and is for callers with no subscription (rule-cli, WASM).
+4. **Evaluator** resolves template variables and checks condition operators (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, `not_contains`, `in`, `not_in`, `exists`, `not_exists`, `recent`, `any`, `all`, `none` — the single list lives in `operators.go`); `condition_resolver.go` holds shared helpers. Conditions and templates resolve names through one path, `EvaluationContext.expandVariable`/`evalVariable` in `context.go`; never give either its own resolver. Nested variables expand exactly once and their values are plain text (message data must not become a template), and a value containing `:` is refused inside an `@kv.` name.
 5. **ThrottleManager** (`throttle.go`) — per-rule leading-edge suppression with a configurable window; state resets naturally when Processor is rebuilt on reload. Keys carry `Rule.index`, so a KV update must never renumber a loaded rule: `ReplaceKVRuleSet` numbers each KV rule once from a counter and never reuses a number, which keeps a window with the rule that opened it (test-pinned by `TestProcessor_Throttle_KVUpdateKeepsStateWithItsRule`). See Throttle below for the trailing-mode path, which does *not* live here.
 6. **Signature verification** (`signature.go` + `signature_verify.go`) — nkey-based payload signature checks (stubbed out in the WASM build)
 
@@ -71,7 +71,7 @@ Template syntax:
 Body decoding (`context.go::NewEvaluationContext`) is the single payload→fields boundary — the gateway, `rule-cli`, and WASM all route through it. It picks a decoder from the canonicalized `Content-Type` header (canonicalization therefore runs *before* the decode):
 
 - `application/x-www-form-urlencoded` → `decodeForm`. Values stay strings (inferring types would turn a PIN of `007` into `7`; `Evaluator.toFloat` parses strings, so numeric operators work anyway), a repeated key becomes an array, and a malformed body is an error rather than a partial parse — a silently dropped field reads as absent and can flip a condition instead of raising one. A form body sent *without* the header still takes the JSON path, so the decoder is opt-in by the sender.
-- anything else → JSON with `UseNumber()`, falling back to a raw string for valid-UTF-8 non-JSON.
+- anything else → JSON with `UseNumber()`, falling back to a raw string for valid-UTF-8 non-JSON. `decode.go::decodeJSON` does this and rejects a scalar with text after it (`10.0.0.1` is a string, not `10.0`). KV values go through the same function via `DecodeKVValue`, from both the cache watcher and direct reads; keep it that way so the cache cannot change results.
 
 **The bar for a third decoder is deliberately high** and is written above `contentTypeForm`: it must need no configuration and yield the existing `map[string]any` shape. XML, multipart, CSV, and Protobuf/Avro all fail that test. Decode formats that outlive any one vendor; never decode a vendor's schema.
 
@@ -81,8 +81,8 @@ Query parameters live in their own `{@query.name}` namespace on `HTTPRequestCont
 
 NATS connection and subscription management:
 - **NATSBroker** — connection lifecycle and KV bucket initialization
-- **SubscriptionManager** — JetStream pull consumer management with worker pools
-- **StreamResolver** — dynamic JetStream stream discovery with hot-reload
+- **SubscriptionManager** — JetStream pull consumer management with worker pools. Durable names come from `NATSBroker.generateConsumerName` and are a compatibility contract: changing them orphans consumers in the field
+- **StreamResolver** — dynamic JetStream stream discovery with hot-reload. A primary stream always beats a mirror or sourced copy, whatever their storage or specificity, so adding a mirror never moves a consumer
 - **RuleKVManager** — watches a KV bucket for rule changes and triggers hot-reload
 
 ### Features (`internal/app/`)
@@ -110,7 +110,7 @@ Each feature is a separate `lifecycle.Application` wired up by the AppBuilder:
 
 ### Configuration
 
-Config files live in `config/` (YAML). Loaded via Viper with environment variable overrides (prefix `RR_`); no config key is bound to a flag — `main.go` parses only `--config`, `--rules`, and `--version` (pflag). Config is read once; SIGHUP reloads rules, not config. A unified `Config` struct includes a `FeaturesConfig` section to enable/disable router, gateway, and scheduler. The canonical file is `config/rule-router.yaml`; legacy per-feature files (`http-gateway.yaml`, `rule-scheduler.yaml`) still work with the appropriate `features` block. `config/auth-manager.yaml` is consumed by `cmd/nats-auth-manager`. Config struct and validation live in `config/config.go`. `nats.consumers.workerCount` is the one throughput knob (throughput ≈ workers ÷ RTT to NATS): `setInFlightDefaults` derives `fetchBatchSize` (4×) and `maxAckPending` (`DefaultInstanceHeadroom` (4) × (fetch + workers), because every instance on a durable shares one limit) from it when unset. It runs once in `Load` *after* unmarshal, never in `setDefaults` (which runs before the file is read, so it would size them from the default 64 workers); test-pinned by `TestLoadConsumerInFlight`.
+Config files live in `config/` (YAML). Loaded via Viper with environment variable overrides (prefix `RR_`); `settingKeys` walks the `Config` struct and binds every setting, so a new field needs only its `mapstructure` tag. The file is optional, but an explicit `--config` path must exist (`main.go`); no config key is bound to a flag — `main.go` parses only `--config`, `--rules`, and `--version` (pflag). Config is read once; SIGHUP reloads rules, not config. A unified `Config` struct includes a `FeaturesConfig` section to enable/disable router, gateway, and scheduler. The canonical file is `config/rule-router.yaml`; legacy per-feature files (`http-gateway.yaml`, `rule-scheduler.yaml`) still work with the appropriate `features` block. `config/auth-manager.yaml` is consumed by `cmd/nats-auth-manager`. Config struct and validation live in `config/config.go`. `nats.consumers.workerCount` is the one throughput knob (throughput ≈ workers ÷ RTT to NATS): `setInFlightDefaults` derives `fetchBatchSize` (4×) and `maxAckPending` (`DefaultInstanceHeadroom` (4) × (fetch + workers), because every instance on a durable shares one limit) from it when unset. It runs once in `Load` *after* unmarshal, never in `setDefaults` (which runs before the file is read, so it would size them from the default 64 workers); test-pinned by `TestLoadConsumerInFlight`.
 
 ### Rule Format
 
@@ -126,9 +126,9 @@ Both NATS triggers and NATS actions accept an optional `mode: jetstream | core`:
 
 ### Throttle (leading & trailing)
 
-The YAML block is `throttle` on triggers and actions; `debounce` is a deprecated alias folded onto it by `loader.go::normalizeThrottle` (setting both is an error). `ThrottleConfig.Mode` is `leading` (default) or `trailing`.
+The YAML block is `throttle` on triggers and actions; the former name `debounce` is parsed only so `loader.go::rejectDebounce` can refuse it (unknown YAML keys are ignored, so dropping the field would silently remove the throttle). `ThrottleConfig.Mode` is `leading` (default) or `trailing`.
 
-- **Leading** is the original behavior: `Processor.evaluateRules` calls `ThrottleManager.Allow` and drops the message inline. Fully contained in `internal/rule`.
+- **Leading** is the original behavior: `Processor.evaluateRules` calls `ThrottleManager.Claim` and drops the message inline. Every execution site must call `Action.ReleaseThrottle()` when an action fails, or the open window suppresses the message's own redelivery (test-pinned by `TestProcessMessage_FailedActionReleasesThrottle`).
 - **Trailing** is actions-only (rejected on triggers and with `request: true` in `validateThrottleConfig`/`validateNATSAction`). The Processor stays pure: it never sleeps, times, or publishes. `evaluateRules` routes a trailing rule's actions into `Outcome.Deferred` as one `DeferredBatch`, and `internal/deferred.Coalescer` does the holding — replace-on-submit, fixed window from first submit (not reset-on-each), flush-on-Stop.
 
 Every `Process*` method returns a **`rule.Outcome`**, not `[]*Action`: `Immediate` runs now, `Deferred` goes to a Coalescer. The two are separate fields precisely because a deferred action is indistinguishable from an immediate one by inspection — a single slice would let a caller publish a held action immediately with no error. `Outcome.All()` flattens both for *inspection only* (rule-cli, web tester, tests); never execute its result.

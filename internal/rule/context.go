@@ -1,7 +1,7 @@
 package rule
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"net/textproto"
 	"net/url"
@@ -194,12 +194,8 @@ func NewEvaluationContext(
 
 	default:
 		// Parse payload as generic interface to handle all JSON types.
-		// UseNumber() preserves numeric precision by decoding numbers as json.Number
-		// instead of float64, preventing silent data corruption on large integers.
-		var raw any
-		dec := json.NewDecoder(bytes.NewReader(payload))
-		dec.UseNumber()
-		if err := dec.Decode(&raw); err != nil {
+		raw, err := decodeJSON(payload)
+		if err != nil {
 			// JSON parsing failed - check if it's valid UTF-8 text
 			if utf8.Valid(payload) {
 				// Treat entire payload as a raw string
@@ -270,7 +266,103 @@ func (c *EvaluationContext) WithElement(element map[string]any) *EvaluationConte
 // ResolveValue resolves a field value from the context
 // Supports message fields, system fields (@subject, @path, @header, @time, @kv, @signature)
 // Also supports @msg prefix for explicit root message access during forEach
+//
+// A name may contain nested variables ({@kv.users.{@msg.id}:role}); they are
+// expanded first. Conditions, templates and forEach all resolve through here or
+// evalVariable, so a name means the same thing wherever it is written.
 func (c *EvaluationContext) ResolveValue(path string) (any, bool) {
+	name, ok, err := c.expandVariable(path, 0)
+	if err != nil || !ok {
+		return nil, false
+	}
+	return c.lookup(name)
+}
+
+// maxVariableDepth bounds how deeply variables may nest inside one another.
+const maxVariableDepth = 10
+
+// expandVariable replaces every {variable} nested in a variable name with its
+// value. ok is false when one of them does not resolve: a lookup under a name
+// with a hole in it could only find the wrong thing.
+//
+// Each nested variable is expanded exactly once and its value is inserted as
+// plain text. Values come from the message, so scanning the result again would
+// let a sender's "{other}" run as a template.
+func (c *EvaluationContext) expandVariable(name string, depth int) (expanded string, ok bool, err error) {
+	if !strings.Contains(name, "{") {
+		return name, true, nil
+	}
+	if depth > maxVariableDepth {
+		return "", false, errors.New("template nesting too deep")
+	}
+	isKV := strings.HasPrefix(name, prefixKV)
+
+	var sb strings.Builder
+	for i := 0; i < len(name); i++ {
+		if name[i] != '{' {
+			sb.WriteByte(name[i])
+			continue
+		}
+		end := closingBrace(name, i)
+		if end < 0 {
+			return "", false, nil
+		}
+		value, found, err := c.evalVariable(name[i+1:end], depth+1)
+		if err != nil || !found {
+			return "", false, err
+		}
+		text := valueToString(value)
+		// ':' separates a KV key from its JSON path and is not legal in a key,
+		// so a value containing one could only redirect the lookup to a path
+		// the rule did not name.
+		if isKV && strings.Contains(text, ":") {
+			c.logger.Debug("nested value contains ':', which a KV reference cannot hold", "variable", name)
+			return "", false, nil
+		}
+		sb.WriteString(text)
+		i = end
+	}
+	return sb.String(), true, nil
+}
+
+// evalVariable resolves the content of one {...} token: a system function such
+// as @uuid7(), or a value from the context.
+func (c *EvaluationContext) evalVariable(raw string, depth int) (any, bool, error) {
+	name, ok, err := c.expandVariable(raw, depth)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	// Functions first: they have nothing to look up. An unrecognized name that
+	// merely ends in ')' falls through to an ordinary lookup.
+	if strings.HasPrefix(name, "@") && strings.HasSuffix(name, ")") {
+		if out, handled := processSystemFunction(name[1:], c.logger); handled {
+			return out, true, nil
+		}
+	}
+	value, found := c.lookup(name)
+	return value, found, nil
+}
+
+// closingBrace returns the index of the '}' that balances the '{' at open, or
+// -1 if there is none.
+func closingBrace(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// lookup finds the value of a fully expanded name.
+func (c *EvaluationContext) lookup(path string) (any, bool) {
 	// System fields start with @
 	if strings.HasPrefix(path, "@") {
 		return c.resolveSystemField(path)
@@ -365,7 +457,7 @@ func (c *EvaluationContext) resolveSystemField(path string) (any, bool) {
 	// KV fields (both contexts)
 	if strings.HasPrefix(path, prefixKV) {
 		if c.KV != nil {
-			return c.KV.FieldWithContext(path, c.Msg, c.Time, c.Subject)
+			return c.KV.Field(path)
 		}
 		return nil, false
 	}

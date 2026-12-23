@@ -56,7 +56,7 @@ nats:
     fetchTimeout: 5s        # Fetch timeout
     ackWaitTimeout: 30s     # Time to wait for ACK before redelivery
     maxDeliver: 3           # Max delivery attempts before message goes to dead letter
-    deliverPolicy: "all"    # all | new | last | by_start_time | by_start_sequence
+    deliverPolicy: "all"    # all | new | last
     replayPolicy: "instant" # instant | original
 
   # Publish Configuration

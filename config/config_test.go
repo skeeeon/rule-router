@@ -3,6 +3,9 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -423,11 +426,18 @@ func TestValidateConfig(t *testing.T) {
 			name: "valid deliver policies",
 			modify: func(cfg *Config) {
 				// Test all valid deliver policies
-				for _, policy := range []string{"all", "new", "last", "by_start_time", "by_start_sequence"} {
+				for _, policy := range []string{"all", "new", "last"} {
 					cfg.NATS.Consumers.DeliverPolicy = policy
 				}
 			},
 			wantErr: "",
+		},
+		{
+			name: "by_start policies are gone",
+			modify: func(cfg *Config) {
+				cfg.NATS.Consumers.DeliverPolicy = "by_start_time"
+			},
+			wantErr: "invalid deliver policy",
 		},
 		{
 			name: "valid replay policies",
@@ -843,5 +853,61 @@ func TestExampleConfigsLoad(t *testing.T) {
 		if _, err := Load(name); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// TestLoad_EnvWithoutFile pins that a missing file is fine and that a variable
+// works for any setting, of every type, without the key being in a file.
+func TestLoad_EnvWithoutFile(t *testing.T) {
+	for k, v := range map[string]string{
+		"RR_NATS_URLS":                     "nats://a:4222,nats://b:4222",
+		"RR_NATS_TLS_ENABLE":               "true",
+		"RR_NATS_CONSUMERS_ACKWAITTIMEOUT": "45s",
+		"RR_NATS_PUBLISH_MODE":             "core",
+		"RR_KV_ENABLED":                    "true",
+		"RR_KV_LOCALCACHE_ENABLED":         "false",
+		"RR_FOREACH_MAXITERATIONS":         "7",
+		"RR_SECURITY_VERIFICATION_ENABLED": "true",
+		"RR_HTTP_CLIENT_MAXIDLECONNS":      "",
+	} {
+		t.Setenv(k, v)
+	}
+	cfg, err := Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.NATS.URLs) != 2 || !cfg.NATS.TLS.Enable || cfg.NATS.Consumers.AckWaitTimeout != 45*time.Second ||
+		cfg.NATS.Publish.Mode != "core" || cfg.ForEach.MaxIterations != 7 || !cfg.Security.Verification.Enabled {
+		t.Errorf("a variable was ignored: %+v", cfg)
+	}
+	if !cfg.KV.Enabled || cfg.KV.LocalCache.Enabled {
+		t.Errorf("kv.enabled = %v, localCache = %v; want true, false", cfg.KV.Enabled, cfg.KV.LocalCache.Enabled)
+	}
+	// Unset and empty variables leave the defaults alone.
+	if cfg.HTTP.Client.MaxIdleConns != DefaultMaxIdleConns || !cfg.Features.Router {
+		t.Errorf("defaults lost: maxIdleConns = %d, router = %v", cfg.HTTP.Client.MaxIdleConns, cfg.Features.Router)
+	}
+}
+
+// A setting without a mapstructure tag would get no variable, silently.
+func TestSettingKeys(t *testing.T) {
+	keys := settingKeys(reflect.TypeFor[Config](), "")
+	for _, key := range keys {
+		if key == "" || strings.HasSuffix(key, ".") || strings.Contains(key, "..") {
+			t.Errorf("setting with no mapstructure tag: %q", key)
+		}
+	}
+	if len(keys) < 50 || slices.Contains(keys, "kv.buckets") {
+		t.Errorf("unexpected keys (%d): %v", len(keys), keys)
+	}
+}
+
+func TestLoad_BrokenFileIsAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(path, []byte("nats: [oops"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Error("a file that does not parse was accepted")
 	}
 }

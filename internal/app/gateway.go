@@ -89,12 +89,6 @@ func (app *GatewayApp) Run(ctx context.Context) error {
 	app.logger.Info("http-gateway started successfully",
 		"inboundPaths", httpPaths)
 
-	// Update metrics
-	if app.metrics != nil {
-		allRules := app.processor.AllRules()
-		app.metrics.SetRulesActive(float64(len(allRules)))
-	}
-
 	// Wait for shutdown signal
 	<-ctx.Done()
 	app.logger.Info("shutting down gracefully...")

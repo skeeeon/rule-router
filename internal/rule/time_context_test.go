@@ -254,12 +254,10 @@ func TestTimeContext_InvalidField(t *testing.T) {
 	}
 }
 
-// TestTimeContext_GetAllFieldNames tests field enumeration
-func TestTimeContext_GetAllFieldNames(t *testing.T) {
+// TestTimeContext_FieldSet pins the set of time fields
+func TestTimeContext_FieldSet(t *testing.T) {
 	provider := NewSystemTimeProvider()
 	ctx := provider.CurrentContext()
-
-	fieldNames := ctx.FieldNames()
 
 	expectedFields := []string{
 		"@time.hour",
@@ -274,22 +272,13 @@ func TestTimeContext_GetAllFieldNames(t *testing.T) {
 		"@timestamp.iso",
 	}
 
-	// Check all expected fields are present
-	fieldMap := make(map[string]bool)
-	for _, name := range fieldNames {
-		fieldMap[name] = true
-	}
-
-	for _, expected := range expectedFields {
-		if !fieldMap[expected] {
-			t.Errorf("Expected field %s not found in FieldNames()", expected)
+	for _, name := range expectedFields {
+		if _, ok := ctx.Field(name); !ok {
+			t.Errorf("time field %s is missing", name)
 		}
 	}
-
-	// Verify we have the right count (no extra fields)
-	if len(fieldNames) != len(expectedFields) {
-		t.Errorf("FieldNames() returned %d fields, expected %d",
-			len(fieldNames), len(expectedFields))
+	if len(ctx.fields) != len(expectedFields) {
+		t.Errorf("%d time fields, expected %d", len(ctx.fields), len(expectedFields))
 	}
 }
 
@@ -490,16 +479,5 @@ func BenchmarkTimeContext_Creation(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		provider.CurrentContext()
-	}
-}
-
-// BenchmarkTimeContext_GetAllFieldNames benchmarks field enumeration
-func BenchmarkTimeContext_GetAllFieldNames(b *testing.B) {
-	provider := NewSystemTimeProvider()
-	ctx := provider.CurrentContext()
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		ctx.FieldNames()
 	}
 }

@@ -6,17 +6,35 @@ import (
 	"time"
 )
 
+func claim(tm *ThrottleManager, key string, window time.Duration) bool {
+	_, ok := tm.Claim(key, window)
+	return ok
+}
+
+func TestThrottleManager_Release(t *testing.T) {
+	tm := NewThrottleManager()
+	first, _ := tm.Claim("k", time.Minute)
+	first()
+	if !claim(tm, "k", time.Minute) {
+		t.Fatal("a released window should be open to the next message")
+	}
+	first() // stale: must not close the window the second claim owns
+	if claim(tm, "k", time.Minute) {
+		t.Fatal("a stale release reopened a window it did not claim")
+	}
+}
+
 func TestThrottleManager_FirstMessageAllowed(t *testing.T) {
 	tm := NewThrottleManager()
-	if !tm.Allow("key1", 5*time.Second) {
+	if !claim(tm, "key1", 5*time.Second) {
 		t.Fatal("first message should be allowed")
 	}
 }
 
 func TestThrottleManager_SecondMessageSuppressed(t *testing.T) {
 	tm := NewThrottleManager()
-	tm.Allow("key1", 5*time.Second)
-	if tm.Allow("key1", 5*time.Second) {
+	claim(tm, "key1", 5*time.Second)
+	if claim(tm, "key1", 5*time.Second) {
 		t.Fatal("second message within window should be suppressed")
 	}
 }
@@ -25,10 +43,10 @@ func TestThrottleManager_WindowExpiry(t *testing.T) {
 	tm := NewThrottleManager()
 	window := 50 * time.Millisecond
 
-	tm.Allow("key1", window)
+	claim(tm, "key1", window)
 	time.Sleep(60 * time.Millisecond)
 
-	if !tm.Allow("key1", window) {
+	if !claim(tm, "key1", window) {
 		t.Fatal("message after window expiry should be allowed")
 	}
 }
@@ -37,8 +55,8 @@ func TestThrottleManager_DifferentKeysIndependent(t *testing.T) {
 	tm := NewThrottleManager()
 	window := 5 * time.Second
 
-	tm.Allow("key1", window)
-	if !tm.Allow("key2", window) {
+	claim(tm, "key1", window)
+	if !claim(tm, "key2", window) {
 		t.Fatal("different key should be allowed independently")
 	}
 }
@@ -54,7 +72,7 @@ func TestThrottleManager_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			allowed[idx] = tm.Allow("shared-key", window)
+			allowed[idx] = claim(tm, "shared-key", window)
 		}(i)
 	}
 	wg.Wait()

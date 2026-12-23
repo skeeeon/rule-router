@@ -218,10 +218,6 @@ func (app *SchedulerApp) rebuildCronJobs(rules []*rule.Rule) {
 	}
 
 	app.logger.Info("cron jobs rebuilt from KV rules", "count", len(rules))
-
-	if app.metrics != nil {
-		app.metrics.SetRulesActive(float64(len(rules)))
-	}
 }
 
 // executeScheduleRule processes a schedule-triggered rule and publishes resulting actions
@@ -251,6 +247,7 @@ func (app *SchedulerApp) executeScheduleRule(r *rule.Rule) {
 		if action.NATS != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 			if err := app.base.Broker.Publish(ctx, action.NATS); err != nil {
+				action.ReleaseThrottle()
 				app.logger.Error("failed to publish scheduled NATS action",
 					"subject", action.NATS.Subject,
 					"error", err)
@@ -271,6 +268,7 @@ func (app *SchedulerApp) executeScheduleRule(r *rule.Rule) {
 		if action.HTTP != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 			if err := app.httpExecutor.ExecuteHTTPAction(ctx, action.HTTP); err != nil {
+				action.ReleaseThrottle()
 				app.logger.Error("failed to execute scheduled HTTP action",
 					"url", action.HTTP.URL,
 					"method", action.HTTP.Method,
@@ -311,11 +309,6 @@ func (app *SchedulerApp) Run(ctx context.Context) error {
 	app.scheduler.Start()
 
 	app.logger.Info("scheduler started, all cron jobs active")
-
-	// Update metrics
-	if app.metrics != nil {
-		app.metrics.SetRulesActive(float64(len(scheduleRules)))
-	}
 
 	// Wait for shutdown signal
 	<-ctx.Done()

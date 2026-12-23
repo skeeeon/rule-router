@@ -158,3 +158,30 @@ func TestWebhookHandler_QueryDoesNotAffectRouting(t *testing.T) {
 		t.Errorf("unknown path with query: status = %d, want 404", w.Code)
 	}
 }
+
+// An oversized body used to be cut at the limit, run through the rules, and
+// answered with a 200.
+func TestWebhookHandler_BodyLimit(t *testing.T) {
+	log := logger.NewNop()
+	proc := rule.NewProcessor(log)
+	if err := proc.LoadRules([]rule.Rule{{
+		Trigger: rule.Trigger{HTTP: &rule.HTTPTrigger{Path: "/big", Method: "POST"}},
+		Action:  rule.Action{NATS: &rule.NATSAction{Subject: "out", Passthrough: true}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for size, want := range map[int]int{
+		MaxInboundBodySize:     http.StatusOK,
+		MaxInboundBodySize + 1: http.StatusRequestEntityTooLarge,
+	} {
+		s := NewInboundServer(log, nil, proc, nil, nil, &Config{InboundQueueSize: 1})
+		w := httptest.NewRecorder()
+		s.webhookHandler(w, httptest.NewRequest(http.MethodPost, "/big", strings.NewReader(strings.Repeat("a", size))))
+		if w.Code != want {
+			t.Errorf("%d bytes: status = %d, want %d", size, w.Code, want)
+		}
+		if queued := len(s.workQueue); (queued == 1) != (want == http.StatusOK) {
+			t.Errorf("%d bytes: %d jobs queued", size, queued)
+		}
+	}
+}

@@ -235,9 +235,9 @@ func TestProcessor_Orchestration(t *testing.T) {
 
 	// Case 1: Condition matches
 	payloadMatch := []byte(`{"status": "active", "device_id": "dev123"}`)
-	actions, err := actionsOf(processor.ProcessWithSubject("test.subject", payloadMatch, nil))
+	actions, err := actionsOf(processor.ProcessNATS("test.subject", payloadMatch, nil))
 	if err != nil {
-		t.Fatalf("ProcessWithSubject returned an error: %v", err)
+		t.Fatalf("ProcessNATS returned an error: %v", err)
 	}
 	if len(actions) != 1 {
 		t.Fatalf("Expected 1 action, got %d", len(actions))
@@ -251,9 +251,9 @@ func TestProcessor_Orchestration(t *testing.T) {
 
 	// Case 2: Condition does not match
 	payloadNoMatch := []byte(`{"status": "inactive", "device_id": "dev456"}`)
-	actions, err = actionsOf(processor.ProcessWithSubject("test.subject", payloadNoMatch, nil))
+	actions, err = actionsOf(processor.ProcessNATS("test.subject", payloadNoMatch, nil))
 	if err != nil {
-		t.Fatalf("ProcessWithSubject returned an error: %v", err)
+		t.Fatalf("ProcessNATS returned an error: %v", err)
 	}
 	if len(actions) != 0 {
 		t.Fatalf("Expected 0 actions, got %d", len(actions))
@@ -310,9 +310,9 @@ func TestProcessor_ComplexKVOrchestration(t *testing.T) {
 
 	// Test Case 1: Should Match
 	payloadMatch := []byte(`{"id": "dev1", "type": "sensor-type-a", "value": 60}`)
-	actions, err := actionsOf(processor.ProcessWithSubject("sensors.reading", payloadMatch, nil))
+	actions, err := actionsOf(processor.ProcessNATS("sensors.reading", payloadMatch, nil))
 	if err != nil {
-		t.Fatalf("ProcessWithSubject error: %v", err)
+		t.Fatalf("ProcessNATS error: %v", err)
 	}
 
 	if len(actions) != 1 {
@@ -326,9 +326,9 @@ func TestProcessor_ComplexKVOrchestration(t *testing.T) {
 
 	// Test Case 2: Should NOT Match
 	payloadNoMatch := []byte(`{"id": "dev2", "type": "sensor-type-b", "value": 60}`)
-	actions, err = actionsOf(processor.ProcessWithSubject("sensors.reading", payloadNoMatch, nil))
+	actions, err = actionsOf(processor.ProcessNATS("sensors.reading", payloadNoMatch, nil))
 	if err != nil {
-		t.Fatalf("ProcessWithSubject error: %v", err)
+		t.Fatalf("ProcessNATS error: %v", err)
 	}
 	if len(actions) != 0 {
 		t.Errorf("Expected 0 actions, got %d", len(actions))

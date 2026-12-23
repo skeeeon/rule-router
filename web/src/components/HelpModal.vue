@@ -187,7 +187,7 @@ onUnmounted(() => { document.removeEventListener('keydown', onEscape) })
           <p class="help-text">Inside forEach, <code>{field}</code> refers to the current element. Use <code>{@msg.field}</code> to access the original root message.</p>
 
           <h3>Throttle</h3>
-          <p class="help-text">Rate-limits a rule. Formerly called <code>debounce</code> — that spelling still loads but is deprecated.</p>
+          <p class="help-text">Rate-limits a rule. Formerly called <code>debounce</code>; rules using that name no longer load.</p>
           <table class="help-table"><tbody>
             <tr><td class="mono">window</td><td>Window duration (e.g., "5s", "1m")</td></tr>
             <tr><td class="mono">mode: leading</td><td>Default. Fires the first match immediately, drops the rest of the window. Use for alerting.</td></tr>

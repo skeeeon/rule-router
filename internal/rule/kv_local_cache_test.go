@@ -304,62 +304,6 @@ func TestLocalKVCache_GetStats(t *testing.T) {
 	})
 }
 
-// TestLocalKVCache_GetAllKeys tests key enumeration
-func TestLocalKVCache_GetAllKeys(t *testing.T) {
-	cache := NewLocalKVCache(logger.NewNop())
-
-	cache.Set("bucket1", "key1", "value1")
-	cache.Set("bucket1", "key2", "value2")
-	cache.Set("bucket1", "key3", "value3")
-
-	keys := cache.Keys("bucket1")
-	if len(keys) != 3 {
-		t.Errorf("got %d keys, want 3", len(keys))
-	}
-
-	// Verify all keys are present
-	keyMap := make(map[string]bool)
-	for _, key := range keys {
-		keyMap[key] = true
-	}
-	for _, expectedKey := range []string{"key1", "key2", "key3"} {
-		if !keyMap[expectedKey] {
-			t.Errorf("expected key %s not found", expectedKey)
-		}
-	}
-
-	// Empty bucket should return empty slice
-	emptyKeys := cache.Keys("nonexistent")
-	if len(emptyKeys) != 0 {
-		t.Errorf("expected empty slice for nonexistent bucket, got %d keys", len(emptyKeys))
-	}
-}
-
-// TestLocalKVCache_GetAllBuckets tests bucket enumeration
-func TestLocalKVCache_GetAllBuckets(t *testing.T) {
-	cache := NewLocalKVCache(logger.NewNop())
-
-	buckets := []string{"bucket1", "bucket2", "bucket3"}
-	for _, bucket := range buckets {
-		cache.Set(bucket, "key1", "value1")
-	}
-
-	allBuckets := cache.Buckets()
-	if len(allBuckets) != 3 {
-		t.Errorf("got %d buckets, want 3", len(allBuckets))
-	}
-
-	bucketMap := make(map[string]bool)
-	for _, bucket := range allBuckets {
-		bucketMap[bucket] = true
-	}
-	for _, expectedBucket := range buckets {
-		if !bucketMap[expectedBucket] {
-			t.Errorf("expected bucket %s not found", expectedBucket)
-		}
-	}
-}
-
 // TestLocalKVCache_Clear tests cache clearing
 func TestLocalKVCache_Clear(t *testing.T) {
 	cache := NewLocalKVCache(logger.NewNop())

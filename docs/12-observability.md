@@ -67,7 +67,7 @@ Types: **C** = Counter, **G** = Gauge, **H** = Histogram. "Feature" indicates wh
 |--------|------|--------|---------|-------------|
 | `messages_total` | C | `status` = `received` \| `processed` \| `error` | router, gateway | Messages handled, by outcome. |
 | `rule_matches_total` | C | `trigger` = NATS subject \| HTTP path \| `schedule:<cron>` | all | Rule matches by trigger, counted once per action a matching rule produces — a `forEach` fan-out of N counts N. Rules sharing a trigger aggregate together (there is no per-rule name). |
-| `rules_active` | G | — | all | Number of rules currently loaded (updates on reload). The scheduler sets it to its own schedule-rule count, so in a process that also runs the router or gateway the value depends on which feature set it last. |
+| `rules_active` | G | — | all | Number of rules currently loaded, across all triggers (updates on reload and on KV rule changes). |
 | `actions_total` | C | `status` = `success` \| `error` \| `skipped` | all | Actions executed, by outcome. `skipped` = an HTTP action matched on the router but `features.gateway` is disabled, so nothing executed it. |
 | `actions_by_type_total` | C | `type` = `templated` \| `passthrough` \| `merge` | all | Actions by payload mode. |
 | `action_publish_failures_total` | C | — | all | NATS publish failures for actions. The scheduler also counts failed HTTP actions and recovered job panics here. |

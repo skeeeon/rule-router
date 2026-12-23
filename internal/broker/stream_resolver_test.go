@@ -133,9 +133,11 @@ func TestSubjectMatches(t *testing.T) {
 
 		// Subject is pattern, filter covers it
 		{"pattern covered by greedy", "sensors.*", "sensors.>", true},
-		// Note: When filter has wildcards, matchPattern is called which treats > in subject as literal
-		// So sensors.* filter with * matches the literal > token
+		// Partial overlap still matches: NATS accepts the consumer, and
+		// FindStreamForSubject warns and prefers a stream that covers it all.
 		{"greedy subject vs wildcard filter", "sensors.>", "sensors.*", true},
+		{"greedy subject vs deeper greedy filter", "sensors.>", "sensors.*.>", true},
+		{"greedy filter needs a token", "sensors", "sensors.>", false},
 		{"any pattern covered by root greedy", "sensors.*", ">", true},
 		{"greedy covered by root greedy", "sensors.>", ">", true},
 	}
@@ -181,8 +183,8 @@ func TestPatternCoveredBy(t *testing.T) {
 		{"exact does not cover greedy", "sensors.>", "sensors.temperature", false},
 
 		// Length edge cases
-		// Note: "sensors" is covered by "sensors.>" because > matches at that level and beyond
-		{"shorter subject covered by greedy", "sensors", "sensors.>", true},
+		{"greedy needs at least one token", "sensors", "sensors.>", false},
+		{"greedy does not cover a deeper minimum", "sensors.>", "sensors.*.>", false},
 		{"longer subject covered by greedy", "sensors.temp.room1", "sensors.>", true},
 		// But exact filter won't cover shorter subjects
 		{"shorter subject not covered by non-greedy", "sensors", "sensors.temperature", false},
@@ -257,14 +259,38 @@ func TestFindStreamForSubject(t *testing.T) {
 			wantErr:    true,
 		},
 		{
-			name: "memory storage preferred over file",
+			name: "file primary preferred over equally specific memory mirror",
 			streams: []StreamInfo{
 				{Name: "SENSORS_FILE", Subjects: []string{"sensors.>"}, Storage: jetstream.FileStorage},
-				{Name: "SENSORS_MEM", Subjects: []string{"sensors.>"}, Storage: jetstream.MemoryStorage},
+				{Name: "SENSORS_MEM", MirrorFilter: "sensors.>", IsMirror: true, Storage: jetstream.MemoryStorage},
 			},
 			subject:    "sensors.temperature",
-			wantStream: "SENSORS_MEM",
+			wantStream: "SENSORS_FILE",
 			wantErr:    false,
+		},
+		{
+			name: "primary preferred over more specific mirror",
+			streams: []StreamInfo{
+				{Name: "TEMP_MIRROR", MirrorFilter: "sensors.temperature", IsMirror: true, Storage: jetstream.MemoryStorage},
+				{Name: "SENSORS", Subjects: []string{"sensors.>"}, Storage: jetstream.FileStorage},
+			},
+			subject:    "sensors.temperature",
+			wantStream: "SENSORS",
+		},
+		{
+			name: "full coverage preferred over partial",
+			streams: []StreamInfo{
+				{Name: "PARTIAL", MirrorFilter: "sensors.*", IsMirror: true},
+				{Name: "FULL", MirrorFilter: ">", IsMirror: true},
+			},
+			subject:    "sensors.>",
+			wantStream: "FULL",
+		},
+		{
+			name:    "greedy wildcard needs a token to match",
+			streams: []StreamInfo{{Name: "SENSORS", Subjects: []string{"sensors.>"}}},
+			subject: "sensors",
+			wantErr: true,
 		},
 		{
 			name: "more specific pattern wins",

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	json "github.com/goccy/go-json"
 	"github.com/nats-io/nats.go/jetstream"
 	"rule-router/internal/logger"
 )
@@ -277,7 +278,7 @@ func TestGetField_Cache(t *testing.T) {
 		if !ok {
 			t.Fatal("Expected to find value via NATS fallback")
 		}
-		if val.(float64) != 30 {
+		if val != json.Number("30") {
 			t.Errorf("got %v, want 30", val)
 		}
 	})
@@ -364,8 +365,8 @@ func TestGetField_PrimitivesAndArrays(t *testing.T) {
 		if !ok {
 			t.Fatal("Expected to get primitive number value")
 		}
-		if numVal, isNum := val.(float64); !isNum || numVal != 1000 {
-			t.Errorf("got %v (%T), want 1000 (float64)", val, val)
+		if val != json.Number("1000") {
+			t.Errorf("got %v (%T), want json.Number 1000", val, val)
 		}
 	})
 
@@ -415,54 +416,95 @@ func TestGetField_PrimitivesAndArrays(t *testing.T) {
 	})
 }
 
-func TestGetFieldWithContext_VariableResolution(t *testing.T) {
+func TestResolveValue_KVNestedVariables(t *testing.T) {
 	kvCtx, _ := setupTestKVContext(t)
-	msgData := map[string]any{
-		"device_id": "sensor-123",
-		"customer":  "cust-abc",
+	resolve := func(t *testing.T, path, payload string) (any, bool) {
+		t.Helper()
+		ctx, err := NewEvaluationContext([]byte(payload), nil, NewSubjectContext("events.device.sensor-123"), nil,
+			NewSystemTimeProvider().CurrentContext(), kvCtx, nil, logger.NewNop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ctx.ResolveValue(path)
 	}
-	timeCtx := NewSystemTimeProvider().CurrentContext()
-	subjectCtx := NewSubjectContext("events.device.sensor-123")
 
-	t.Run("resolve from message data", func(t *testing.T) {
-		val, ok := kvCtx.FieldWithContext("@kv.device_config.{device_id}:location", msgData, timeCtx, subjectCtx)
-		if !ok {
-			t.Fatal("Expected successful lookup with resolved variable")
-		}
-		if val != "room-a" {
-			t.Errorf("got %v, want 'room-a'", val)
-		}
-	})
+	tests := []struct {
+		name, path, payload string
+		want                any // nil: must not resolve
+	}{
+		{"message data", "@kv.device_config.{device_id}:location", `{"device_id":"sensor-123"}`, "room-a"},
+		{"subject token", "@kv.device_config.{@subject.2}:location", `{}`, "room-a"},
+		{"unresolved variable", "@kv.device_config.{missing_var}:location", `{}`, nil},
+		{"key with dots", "@kv.device_config.{id}:threshold", `{"id":"sensor.with.dots"}`, json.Number("40")},
+		{"unbalanced brace", "@kv.device_config.{id", `{"id":"sensor-123"}`, nil},
+		{"value cannot add a path", "@kv.device_config.{id}", `{"id":"sensor-123:location"}`, nil},
+		{"value is not expanded again", "@kv.device_config.{id}:location", `{"id":"{real}","real":"sensor-123"}`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := resolve(t, tt.path, tt.payload)
+			if ok != (tt.want != nil) {
+				t.Fatalf("found = %v (value %v), want %v", ok, got, tt.want)
+			}
+			if ok && got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
-	t.Run("resolve from subject context", func(t *testing.T) {
-		val, ok := kvCtx.FieldWithContext("@kv.device_config.{@subject.2}:location", msgData, timeCtx, subjectCtx)
-		if !ok {
-			t.Fatal("Expected successful lookup with resolved subject token")
-		}
-		if val != "room-a" {
-			t.Errorf("got %v, want 'room-a'", val)
-		}
-	})
+// A lookup must give the same answer whether or not the local cache is on. The
+// two paths once decoded values differently.
+func TestKVContext_CacheDoesNotChangeResults(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want any
+	}{
+		{"active", "active"},
+		{"10.0.0.1", "10.0.0.1"},
+		{"2024-01-01", "2024-01-01"},
+		{"0012", "0012"},
+		{"123 Main St", "123 Main St"},
+		{"9007199254740993", json.Number("9007199254740993")},
+		{`"quoted"`, "quoted"},
+		{"true", true},
+		{"", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			store := newMockKVStore("b")
+			store.store["k"] = []byte(tt.raw)
+			stores := KVStores{"b": store}
 
-	t.Run("unresolved variable returns false", func(t *testing.T) {
-		val, ok := kvCtx.FieldWithContext("@kv.device_config.{missing_var}:.location", msgData, timeCtx, subjectCtx)
-		if ok {
-			t.Errorf("Expected lookup to fail for unresolved variable, but got value: %v", val)
-		}
-		// It should return an empty string when it fails for template processing.
-		if val != "" {
-			t.Errorf("Expected empty string for unresolved variable, but got: %v", val)
-		}
-	})
+			cache := NewLocalKVCache(logger.NewNop())
+			cache.Set("b", "k", DecodeKVValue([]byte(tt.raw))) // as the watcher does
+			for name, kv := range map[string]*KVContext{
+				"cached": NewKVContext(nil, logger.NewNop(), cache),
+				"direct": NewKVContext(stores, logger.NewNop(), nil),
+			} {
+				got, ok := kv.Field("@kv.b.k")
+				if !ok || got != tt.want {
+					t.Errorf("%s: got %v (%T) found=%v, want %v", name, got, got, ok, tt.want)
+				}
+			}
+		})
+	}
+}
 
-	t.Run("key with dots and variables", func(t *testing.T) {
-		msgDataWithDots := map[string]any{"id": "sensor.with.dots"}
-		val, ok := kvCtx.FieldWithContext("@kv.device_config.{id}:threshold", msgDataWithDots, timeCtx, subjectCtx)
-		if !ok {
-			t.Fatal("Expected successful lookup for key with dots")
+func TestDecodeJSON_Payloads(t *testing.T) {
+	ctx := func(raw string) *EvaluationContext {
+		c, err := NewEvaluationContext([]byte(raw), nil, NewSubjectContext("a"), nil,
+			NewSystemTimeProvider().CurrentContext(), nil, nil, logger.NewNop())
+		if err != nil {
+			t.Fatal(err)
 		}
-		if val.(float64) != 40 {
-			t.Errorf("got %v, want 40", val)
-		}
-	})
+		return c
+	}
+	if got, _ := ctx("10.0.0.1").ResolveValue("@value"); got != "10.0.0.1" {
+		t.Errorf("plain-text payload: @value = %v, want it whole", got)
+	}
+	// Devices that terminate their JSON with a NUL must keep working.
+	if got, _ := ctx("{\"a\":\"x\"}\x00").ResolveValue("a"); got != "x" {
+		t.Errorf("object with trailing NUL: a = %v, want x", got)
+	}
 }

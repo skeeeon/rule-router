@@ -318,3 +318,28 @@ func TestRuleKVManager_PutWithEnvRefKeepsPreviousRules(t *testing.T) {
 		t.Fatalf("payload = %q, want the previous rule's %q", p, "{}")
 	}
 }
+
+// TestRuleKVManager_PutStopsUnusedSubscriptions pins that editing a rule's
+// trigger subject stops the old subscription, unless another key still uses it.
+// Only a delete used to, so an edited rule left its consumer discarding messages.
+func TestRuleKVManager_PutStopsUnusedSubscriptions(t *testing.T) {
+	m, _ := newScheduleTestManager()
+	on := func(subject string) rule.Rule {
+		return rule.Rule{Trigger: rule.Trigger{NATS: &rule.NATSTrigger{Subject: subject}}}
+	}
+	m.currentRules["edited"] = []rule.Rule{on("only.here"), on("shared")}
+	m.currentRules["other"] = []rule.Rule{on("shared")}
+	sm := NewSubscriptionManager(nil, nil, m.processor, logger.NewNop(), nil, &config.ConsumerConfig{}, &config.PublishConfig{})
+	sm.subscriptions["only.here"] = &Subscription{Subject: "only.here"}
+	sm.subscriptions["shared"] = &Subscription{Subject: "shared"}
+	m.broker.subscriptionMgr = sm
+
+	m.handleRulePut("edited", []byte(httpRuleYAML), 2)
+
+	if _, ok := sm.subscriptions["only.here"]; ok {
+		t.Error("subscription for a subject no rule uses is still running")
+	}
+	if _, ok := sm.subscriptions["shared"]; !ok {
+		t.Error("subscription another key still uses was stopped")
+	}
+}

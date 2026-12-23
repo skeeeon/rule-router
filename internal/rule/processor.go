@@ -39,13 +39,13 @@ type Processor struct {
 	index            *Index
 	allRules         []*Rule
 	scheduleRules    []*Rule
+	natsByTrigger    map[string][]*Rule // file-loaded NATS rules keyed by trigger subject
 	httpExactPaths   map[string][]*Rule // file-loaded HTTP rules keyed by exact path
 	httpPatternRules []*HTTPPatternRule // file-loaded HTTP rules with wildcard paths
 	timeProvider     TimeProvider
 	kvContext        *KVContext
 	logger           *logger.Logger
 	metrics          *metrics.Metrics
-	stats            ProcessorStats
 	evaluator        *Evaluator
 	templater        *TemplateEngine
 	sigVerification  *SignatureVerification
@@ -79,12 +79,6 @@ type HTTPPatternRule struct {
 type HTTPKVRuleSet struct {
 	Exact    map[string][]*Rule
 	Patterns []*HTTPPatternRule
-}
-
-type ProcessorStats struct {
-	Processed uint64
-	Matched   uint64
-	Errors    uint64
 }
 
 // ForEachResult tracks detailed forEach processing statistics
@@ -297,6 +291,7 @@ func (p *Processor) LoadRules(rules []Rule) error {
 	p.scheduleRules = make([]*Rule, 0)
 	p.httpExactPaths = make(map[string][]*Rule)
 	p.httpPatternRules = make([]*HTTPPatternRule, 0)
+	p.natsByTrigger = make(map[string][]*Rule)
 
 	natsCount := 0
 	httpCount := 0
@@ -329,6 +324,8 @@ func (p *Processor) LoadRules(rules []Rule) error {
 
 		if rule.Trigger.NATS != nil {
 			p.index.Add(rule)
+			subject := rule.Trigger.NATS.Subject
+			p.natsByTrigger[subject] = append(p.natsByTrigger[subject], rule)
 			natsCount++
 		}
 
@@ -447,13 +444,6 @@ func (p *Processor) MatchHTTPPath(path string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// HasHTTPPath returns true if any loaded rule's HTTP trigger matches the given
-// request path. Used by the inbound gateway to early-reject unknown paths.
-func (p *Processor) HasHTTPPath(path string) bool {
-	_, ok := p.MatchHTTPPath(path)
-	return ok
 }
 
 // HasSyncHTTPPath returns true if any rule matching the path+method produces a
@@ -575,35 +565,31 @@ func (p *Processor) ReplaceKVRuleSet(set *KVRuleSet) {
 	}
 }
 
-// ProcessForSubscription processes a message using O(1) lookup by trigger subject.
-// triggerSubject is the trigger pattern (e.g., "sensors.tank.>") used for rule lookup.
-// messageSubject is the actual message subject (e.g., "sensors.tank.001") used for template variables.
-// Falls back to index pattern matching if no KV rules are loaded.
+// ProcessForSubscription evaluates the rules that own one subscription.
+// triggerSubject is the subscription's subject (e.g., "sensors.tank.>") and
+// selects the rules; messageSubject is the actual message subject (e.g.,
+// "sensors.tank.001"), used for template variables.
+//
+// Only rules declared on triggerSubject run, never every rule matching the
+// message. Each trigger subject has its own subscription, so a message covered
+// by both "sensors.>" and "sensors.temp" is delivered once for each; matching by
+// message subject would fire both rules on both deliveries.
 //
 // filter selects which rules this transport evaluates (JetStreamRuleFilter for
 // JetStream consumers, CoreRuleFilter for core subscriptions); nil means all.
-// A subject can be served by both transports — via overlapping wildcards or
-// mixed-mode rules on one subject — and each delivery must only fire its own
-// rules or every such message double-fires.
+// One subject can carry rules of both modes, and each delivery must only fire
+// its own.
 func (p *Processor) ProcessForSubscription(triggerSubject, messageSubject string, payload []byte, headers map[string]string, filter NATSTriggerFilter) (Outcome, error) {
-	set := p.loadKVRuleSet()
-	if set == nil {
-		return p.processNATSFiltered(messageSubject, payload, headers, filter)
+	rules := p.natsByTrigger[triggerSubject]
+	if set := p.loadKVRuleSet(); set != nil && len(set.NATS[triggerSubject]) > 0 {
+		rules = set.NATS[triggerSubject]
 	}
-
-	rules := set.NATS[triggerSubject]
-	if len(rules) == 0 {
-		return p.processNATSFiltered(messageSubject, payload, headers, filter)
-	}
-
-	// Rules exist for this subject but none belong to this transport: done.
-	// (No fallback — pattern matching would re-match the other transport's rules.)
 	rules = filterNATSRules(rules, filter)
 	if len(rules) == 0 {
 		return Outcome{}, nil
 	}
 
-	p.logger.Debug("processing via KV rules",
+	p.logger.Debug("processing subscription rules",
 		"triggerSubject", triggerSubject,
 		"messageSubject", messageSubject,
 		"ruleCount", len(rules))
@@ -619,7 +605,6 @@ func (p *Processor) ProcessForSubscription(triggerSubject, messageSubject string
 		p.logger,
 	)
 	if err != nil {
-		atomic.AddUint64(&p.stats.Errors, 1)
 		if p.metrics != nil {
 			p.metrics.IncMessagesTotal("error")
 		}
@@ -646,7 +631,6 @@ func (p *Processor) ProcessSchedule(rule *Rule) (Outcome, error) {
 		p.logger,
 	)
 	if err != nil {
-		atomic.AddUint64(&p.stats.Errors, 1)
 		if p.metrics != nil {
 			p.metrics.IncMessagesTotal("error")
 		}
@@ -657,20 +641,16 @@ func (p *Processor) ProcessSchedule(rule *Rule) (Outcome, error) {
 	return p.evaluateRules([]*Rule{rule}, context, "schedule")
 }
 
-// ProcessNATS processes a NATS message through the rule engine
+// ProcessNATS evaluates every file-loaded rule whose trigger matches subject.
+// It is for callers with no subscription behind the message (rule-cli, the
+// browser tester); live deliveries go through ProcessForSubscription.
 func (p *Processor) ProcessNATS(subject string, payload []byte, headers map[string]string) (Outcome, error) {
-	return p.processNATSFiltered(subject, payload, headers, nil)
-}
-
-// processNATSFiltered is ProcessNATS with an optional transport filter applied
-// to the pattern-matched rules (see ProcessForSubscription).
-func (p *Processor) processNATSFiltered(subject string, payload []byte, headers map[string]string, filter NATSTriggerFilter) (Outcome, error) {
 	p.logger.Debug("processing NATS message", "subject", subject, "payloadSize", len(payload))
 
 	// Create SubjectContext first so we can reuse its tokens for pattern matching
 	subjectCtx := NewSubjectContext(subject)
 
-	rules := filterNATSRules(p.index.FindAllMatchingTokenized(subject, subjectCtx.Tokens), filter)
+	rules := p.index.FindAllMatchingTokenized(subject, subjectCtx.Tokens)
 	if len(rules) == 0 {
 		return Outcome{}, nil
 	}
@@ -686,7 +666,6 @@ func (p *Processor) processNATSFiltered(subject string, payload []byte, headers 
 		p.logger,
 	)
 	if err != nil {
-		atomic.AddUint64(&p.stats.Errors, 1)
 		if p.metrics != nil {
 			p.metrics.IncMessagesTotal("error")
 		}
@@ -717,7 +696,6 @@ func (p *Processor) ProcessHTTP(path, method string, payload []byte, headers map
 		p.logger,
 	)
 	if err != nil {
-		atomic.AddUint64(&p.stats.Errors, 1)
 		if p.metrics != nil {
 			p.metrics.IncMessagesTotal("error")
 		}
@@ -830,7 +808,7 @@ func (p *Processor) resolveHMACSecret(secret string) ([]byte, bool) {
 			return nil, false
 		}
 		field := secret[1 : len(secret)-1] // strip surrounding { }
-		val, found := p.kvContext.FieldWithContext(field, map[string]any{}, nil, nil)
+		val, found := p.kvContext.Field(field)
 		if !found {
 			return nil, false
 		}
@@ -887,10 +865,12 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 	context.Metrics = p.metrics
 
 	var out Outcome
-	matched := false
 
 	for _, rule := range rules {
 		p.logger.Debug("evaluating rule", "ruleIndex", rule.index, "triggerType", triggerType)
+
+		// Windows this rule opens for this message, reopened if its action fails.
+		var releases []func()
 
 		// Trigger throttle: skip rule evaluation entirely if suppressed.
 		// Leading mode only (enforced by the loader) — the whole point is to
@@ -898,13 +878,15 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 		if cfg := getTriggerThrottle(rule); cfg != nil {
 			key := ThrottleKey("t", rule.index, p.resolveThrottleKey(cfg, context, triggerType))
 			window, _ := time.ParseDuration(cfg.Window) // pre-validated by loader
-			if !p.throttle.Allow(key, window) {
+			release, ok := p.throttle.Claim(key, window)
+			if !ok {
 				p.logger.Debug("trigger throttle suppressed rule", "ruleIndex", rule.index, "key", key)
 				if p.metrics != nil {
 					p.metrics.IncThrottleSuppressed("trigger")
 				}
 				continue
 			}
+			releases = append(releases, release)
 		}
 
 		if rule.Conditions == nil || p.evaluator.Evaluate(rule.Conditions, context) {
@@ -919,7 +901,9 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 				window, _ := time.ParseDuration(cfg.Window) // pre-validated by loader
 				if cfg.IsTrailing() {
 					deferSpec = &DeferSpec{Key: key, Window: window}
-				} else if !p.throttle.Allow(key, window) {
+				} else if release, ok := p.throttle.Claim(key, window); ok {
+					releases = append(releases, release)
+				} else {
 					p.logger.Debug("action throttle suppressed rule", "ruleIndex", rule.index, "key", key)
 					if p.metrics != nil {
 						p.metrics.IncThrottleSuppressed("action")
@@ -934,10 +918,14 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 					p.metrics.IncTemplateOpsTotal("error")
 				}
 				p.logger.Error("failed to process action", "error", err, "triggerType", triggerType)
+				for _, release := range releases {
+					release()
+				}
 				continue
 			}
 
 			for _, action := range actionResults {
+				action.releases = releases
 				if p.metrics != nil {
 					p.metrics.IncTemplateOpsTotal("success")
 					p.metrics.IncRuleMatches(triggerLabel(rule))
@@ -965,7 +953,6 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 			if len(actionResults) == 0 {
 				continue
 			}
-			matched = true
 
 			if deferSpec == nil {
 				out.Immediate = append(out.Immediate, actionResults...)
@@ -988,10 +975,6 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 		}
 	}
 
-	atomic.AddUint64(&p.stats.Processed, 1)
-	if matched {
-		atomic.AddUint64(&p.stats.Matched, 1)
-	}
 	return out, nil
 }
 
@@ -1494,19 +1477,4 @@ func (p *Processor) applyMerge(payloadTemplate string, base map[string]any, cont
 	}
 	merged := deepMerge(base, overlayData)
 	return safeMarshal(merged)
-}
-
-// ProcessWithSubject is kept for backward compatibility.
-// Used by internal/broker/subscription.go.
-func (p *Processor) ProcessWithSubject(subject string, payload []byte, headers map[string]string) (Outcome, error) {
-	return p.ProcessNATS(subject, payload, headers)
-}
-
-// Stats returns processor statistics
-func (p *Processor) Stats() ProcessorStats {
-	return ProcessorStats{
-		Processed: atomic.LoadUint64(&p.stats.Processed),
-		Matched:   atomic.LoadUint64(&p.stats.Matched),
-		Errors:    atomic.LoadUint64(&p.stats.Errors),
-	}
 }

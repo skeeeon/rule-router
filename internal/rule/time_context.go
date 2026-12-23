@@ -63,15 +63,6 @@ func (tc *TimeContext) Field(fieldName string) (any, bool) {
 	return value, exists
 }
 
-// FieldNames returns list of all available time field names
-func (tc *TimeContext) FieldNames() []string {
-	names := make([]string, 0, len(tc.fields))
-	for name := range tc.fields {
-		names = append(names, name)
-	}
-	return names
-}
-
 // MockTimeProvider for testing with fixed time
 type MockTimeProvider struct {
 	fixedTime time.Time

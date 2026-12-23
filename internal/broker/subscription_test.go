@@ -1,11 +1,18 @@
 package broker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
+	"rule-router/config"
 	"rule-router/internal/httpclient"
+	"rule-router/internal/logger"
+	"rule-router/internal/rule"
 )
 
 // TestIsPermanent pins that the classification survives the wrapping an action
@@ -32,5 +39,58 @@ func TestIsPermanent(t *testing.T) {
 				t.Errorf("isPermanent() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// fakeConsumer counts the iterators opened on it.
+type fakeConsumer struct {
+	jetstream.Consumer
+	opened int
+}
+
+func (c *fakeConsumer) Messages(...jetstream.PullMessagesOpt) (jetstream.MessagesContext, error) {
+	c.opened++
+	return &fakeIterator{done: make(chan struct{})}, nil
+}
+
+// fakeIterator has no messages: Next blocks until the iterator is drained.
+type fakeIterator struct {
+	jetstream.MessagesContext
+	done chan struct{}
+}
+
+func (i *fakeIterator) Next(...jetstream.NextOpt) (jetstream.Msg, error) {
+	<-i.done
+	return nil, jetstream.ErrMsgIteratorClosed
+}
+
+func (i *fakeIterator) Drain() { close(i.done) }
+
+// TestStart_SkipsRunningSubscriptions pins that Start leaves alone what
+// AddAndStartSubscription already started. Rules in the KV bucket at startup
+// used to get a second iterator, and the first could never be stopped.
+func TestStart_SkipsRunningSubscriptions(t *testing.T) {
+	sm := NewSubscriptionManager(nil, nil, rule.NewProcessor(logger.NewNop()), logger.NewNop(), nil,
+		&config.ConsumerConfig{}, &config.PublishConfig{})
+	consumer := &fakeConsumer{}
+	sub := &Subscription{Subject: "a", Consumer: consumer, Workers: 2}
+	sm.subscriptions["a"] = sub
+
+	if err := sm.startSubscription(context.Background(), sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := sm.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if consumer.opened != 1 {
+		t.Errorf("opened %d iterators, want 1", consumer.opened)
+	}
+
+	removed := make(chan struct{})
+	go func() { sm.RemoveSubscription("a"); close(removed) }()
+	select {
+	case <-removed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RemoveSubscription left a worker running")
 	}
 }

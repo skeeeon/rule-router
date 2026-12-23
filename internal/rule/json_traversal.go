@@ -150,22 +150,6 @@ func (t *JSONPathTraverser) getMapKeys(m map[string]any, maxKeys int) []string {
 	return keys
 }
 
-// ExtractValue is a convenience function for simple path extraction
-// Returns nil if the path doesn't exist (no error)
-func (t *JSONPathTraverser) ExtractValue(data any, path []string) any {
-	value, err := t.TraversePath(data, path)
-	if err != nil {
-		return nil
-	}
-	return value
-}
-
-// HasPath checks if a path exists in the data structure
-func (t *JSONPathTraverser) HasPath(data any, path []string) bool {
-	_, err := t.TraversePath(data, path)
-	return err == nil
-}
-
 // SplitPathRespectingBraces splits a path on dots while treating {...} as atomic tokens
 // This is critical for KV field parsing where variables can contain dots.
 //
@@ -233,24 +217,3 @@ func SplitPathRespectingBraces(path string) ([]string, error) {
 
 // Global singleton instance for convenience
 var defaultTraverser = NewJSONPathTraverser()
-
-// TraverseJSONPath is a package-level convenience function using the default traverser
-// This is what most code will use
-func TraverseJSONPath(data any, path []string) (any, error) {
-	return defaultTraverser.TraversePath(data, path)
-}
-
-// TraverseJSONPathString is a package-level convenience function for string paths
-func TraverseJSONPathString(data any, pathStr string) (any, error) {
-	return defaultTraverser.TraversePathString(data, pathStr)
-}
-
-// ExtractJSONValue is a package-level convenience function that returns nil on error
-func ExtractJSONValue(data any, path []string) any {
-	return defaultTraverser.ExtractValue(data, path)
-}
-
-// HasJSONPath is a package-level convenience function to check path existence
-func HasJSONPath(data any, path []string) bool {
-	return defaultTraverser.HasPath(data, path)
-}

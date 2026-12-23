@@ -6,17 +6,10 @@ package rule
 
 import (
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
-	json "github.com/goccy/go-json"
 	"rule-router/internal/logger"
-)
-
-var (
-	kvVariablePattern = regexp.MustCompile(`\{([^}]+)\}`)
 )
 
 // maxParseCacheSize bounds the parsed-field cache (see kv_context.go for the
@@ -88,22 +81,6 @@ func (kv *KVContext) Field(field string) (any, bool) {
 	}
 
 	return nil, false
-}
-
-func (kv *KVContext) FieldWithContext(field string, msgData map[string]any, timeCtx *TimeContext, subjectCtx *SubjectContext) (any, bool) {
-	resolvedField, hasUnresolvedVars, err := kv.resolveVariablesEnhanced(field, msgData, timeCtx, subjectCtx)
-	if err != nil {
-		return "", false
-	}
-	if hasUnresolvedVars {
-		return "", false
-	}
-
-	value, found := kv.Field(resolvedField)
-	if !found {
-		return "", false
-	}
-	return value, true
 }
 
 func (kv *KVContext) parseKVField(field string) (bucket, key string, jsonPath []string, err error) {
@@ -180,95 +157,6 @@ func (kv *KVContext) parseKVFieldUncached(field string) (bucket, key string, jso
 	return bucket, key, jsonPath, nil
 }
 
-func (kv *KVContext) resolveVariablesEnhanced(field string, msgData map[string]any, timeCtx *TimeContext, subjectCtx *SubjectContext) (string, bool, error) {
-	if !strings.Contains(field, "{") {
-		return field, false, nil
-	}
-
-	result := field
-	hasUnresolvedVars := false
-
-	result = kvVariablePattern.ReplaceAllStringFunc(result, func(match string) string {
-		varName := match[1 : len(match)-1]
-		if value, found := kv.resolveVariable(varName, msgData, timeCtx, subjectCtx); found {
-			return kv.convertToString(value)
-		}
-		hasUnresolvedVars = true
-		return ""
-	})
-
-	return result, hasUnresolvedVars, nil
-}
-
-func (kv *KVContext) resolveVariable(varName string, msgData map[string]any, timeCtx *TimeContext, subjectCtx *SubjectContext) (any, bool) {
-	if strings.HasPrefix(varName, "@") {
-		if strings.HasPrefix(varName, "@subject") {
-			if subjectCtx == nil {
-				return nil, false
-			}
-			return subjectCtx.Field(varName)
-		}
-		if strings.HasPrefix(varName, "@time") || strings.HasPrefix(varName, "@date") || strings.HasPrefix(varName, "@timestamp") {
-			if timeCtx == nil {
-				return nil, false
-			}
-			return timeCtx.Field(varName)
-		}
-		return nil, false
-	}
-
-	path := strings.Split(varName, ".")
-	value, err := kv.traverser.TraversePath(msgData, path)
-	if err != nil {
-		return nil, false
-	}
-	return value, true
-}
-
-func (kv *KVContext) convertToString(value any) string {
-	switch v := value.(type) {
-	case string:
-		return v
-	case json.Number:
-		return v.String()
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(v)
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case bool:
-		return strconv.FormatBool(v)
-	case nil:
-		return ""
-	default:
-		if jsonBytes, err := json.Marshal(v); err == nil {
-			return string(jsonBytes)
-		}
-		return fmt.Sprintf("%v", v)
-	}
-}
-
 func (kv *KVContext) Buckets() []string {
 	return []string{}
-}
-
-func (kv *KVContext) HasBucket(bucketName string) bool {
-	if kv.localCache != nil && kv.localCache.IsEnabled() {
-		_, found := kv.localCache.Get(bucketName, "")
-		return found
-	}
-	return false
-}
-
-func (kv *KVContext) Stats() map[string]any {
-	stats := map[string]any{
-		"bucket_count": 0,
-		"initialized":  true,
-		"mode":         "wasm-cache-only",
-	}
-	if kv.localCache != nil {
-		stats["local_cache"] = kv.localCache.Stats()
-	}
-	return stats
 }

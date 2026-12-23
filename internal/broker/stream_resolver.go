@@ -24,7 +24,7 @@ const (
 )
 
 // StreamResolver discovers JetStream streams and maps subjects to streams
-// Now supports mirrors and sourced streams with intelligent storage-aware selection
+// Mirrors and sourced streams are used only when no primary stream has the subject
 type StreamResolver struct {
 	jetStream  jetstream.JetStream
 	streams    []StreamInfo
@@ -305,31 +305,37 @@ func (sr *StreamResolver) FindStreamForSubject(subject string) (string, error) {
 			"selectedStream", matches[0].streamName,
 			"filter", matches[0].filter,
 			"storage", matches[0].storage)
+		sr.warnPartialCoverage(subject, matches[0])
 		return matches[0].streamName, nil
 	}
 
-	// Sort the matches based on explicit priority rules.
-	// The 'less' function returns true if item 'i' is better than item 'j'.
+	// Sort the matches; the 'less' function returns true if 'i' is better.
+	//
+	// The primary stream always wins. A mirror or sourced copy has its own
+	// sequence and lags its origin, so preferring one (this once favored any
+	// memory-backed stream) meant that merely adding a mirror moved the
+	// consumer on the next restart: a new durable starting at deliverPolicy,
+	// with everything pending on the old one stranded.
 	sort.Slice(matches, func(i, j int) bool {
-		a := matches[i]
-		b := matches[j]
+		a, b := matches[i], matches[j]
 
-		// Rule 1: More specific subject filter is better (higher score is better).
-		if a.specificity != b.specificity {
-			return a.specificity > b.specificity
-		}
-
-		// Rule 2: Memory storage is better than File storage.
-		if a.storage != b.storage {
-			return a.storage == jetstream.MemoryStorage
-		}
-
-		// Rule 3: Primary streams are better than Mirrors or Sourced streams.
-		// A primary stream has both isMirror and isSource as false.
+		// Rule 1: The stream that owns the subject beats a copy of it.
 		aIsPrimary := !a.isMirror && !a.isSource
 		bIsPrimary := !b.isMirror && !b.isSource
 		if aIsPrimary != bIsPrimary {
 			return aIsPrimary
+		}
+
+		// Rule 2: A filter covering the whole subject beats one that captures
+		// only part of a wildcard.
+		aCovers, bCovers := sr.patternCoveredBy(subject, a.filter), sr.patternCoveredBy(subject, b.filter)
+		if aCovers != bCovers {
+			return aCovers
+		}
+
+		// Rule 3: More specific subject filter is better.
+		if a.specificity != b.specificity {
+			return a.specificity > b.specificity
 		}
 
 		// Rule 4: Non-system streams are better than system streams.
@@ -337,8 +343,8 @@ func (sr *StreamResolver) FindStreamForSubject(subject string) (string, error) {
 			return !a.isSystem
 		}
 
-		// If all rules are equal, the order doesn't matter.
-		return false
+		// Any stable order will do, but it must not change between restarts.
+		return a.streamName < b.streamName
 	})
 
 	// The best match is now the first element in the sorted slice.
@@ -367,19 +373,26 @@ func (sr *StreamResolver) FindStreamForSubject(subject string) (string, error) {
 		"subject", subject,
 		"alternatives", alternatives)
 
+	sr.warnPartialCoverage(subject, bestMatch)
 	return bestMatch.streamName, nil
+}
+
+// warnPartialCoverage flags a trigger wider than the stream filter it matched.
+// NATS accepts such a consumer and it works for what the stream does capture,
+// so this is a warning rather than a refusal to start.
+func (sr *StreamResolver) warnPartialCoverage(subject string, match streamMatch) {
+	if sr.patternCoveredBy(subject, match.filter) {
+		return
+	}
+	sr.logger.Warn("stream filter covers only part of the trigger subject; messages outside it will not arrive",
+		"subject", subject,
+		"stream", match.streamName,
+		"filter", match.filter)
 }
 
 // explainSelection provides human-readable reasoning for stream selection
 func (sr *StreamResolver) explainSelection(match *streamMatch) string {
 	reasons := make([]string, 0, 4)
-
-	// Storage explanation
-	if match.storage == jetstream.MemoryStorage {
-		reasons = append(reasons, "memory-storage")
-	} else {
-		reasons = append(reasons, "file-storage")
-	}
 
 	// Specificity explanation
 	reasons = append(reasons, fmt.Sprintf("specificity(%d)", match.specificity))
@@ -472,8 +485,11 @@ func (sr *StreamResolver) matchPattern(subject, pattern string) bool {
 			// Greedy wildcard matches everything from this point onwards
 			// BUT we must verify all tokens BEFORE the > matched correctly
 
-			// Need at least as many subject tokens as pattern tokens before the >
-			if len(subjectTokens) < i {
+			// '>' matches one or more tokens, never zero: "sensors.>" does
+			// not capture "sensors". A subject that itself ends in '>' can
+			// still reach that deep, so it overlaps.
+			endsGreedy := subjectTokens[len(subjectTokens)-1] == ">"
+			if len(subjectTokens) < i || (len(subjectTokens) == i && !endsGreedy) {
 				return false
 			}
 
@@ -537,20 +553,15 @@ func (sr *StreamResolver) patternCoveredBy(subjectPattern, filterPattern string)
 	hasSubjectGreedy := len(subjectTokens) > 0 && subjectTokens[len(subjectTokens)-1] == ">"
 
 	if hasFilterGreedy {
-		// Filter with > covers if prefix matches
+		// Filter with > covers if prefix matches and at least one more token
+		// (the subject's own > counts) is left for it
 		filterPrefix := filterTokens[:len(filterTokens)-1]
-		subjectPrefix := subjectTokens
-		if hasSubjectGreedy {
-			subjectPrefix = subjectTokens[:len(subjectTokens)-1]
-		}
-
-		// Check if subject prefix is covered by filter prefix
-		if len(subjectPrefix) < len(filterPrefix) {
+		if len(subjectTokens) <= len(filterPrefix) {
 			return false
 		}
 
 		for i := 0; i < len(filterPrefix); i++ {
-			if filterPrefix[i] != "*" && filterPrefix[i] != subjectPrefix[i] {
+			if filterPrefix[i] != "*" && filterPrefix[i] != subjectTokens[i] {
 				return false
 			}
 		}
@@ -612,20 +623,6 @@ func (sr *StreamResolver) getAllSubjectFilters() []string {
 		}
 	}
 	return filters
-}
-
-// Streams returns all discovered streams (useful for debugging/logging)
-func (sr *StreamResolver) Streams() []StreamInfo {
-	sr.mu.RLock()
-	defer sr.mu.RUnlock()
-	return sr.streams
-}
-
-// StreamCount returns the number of discovered streams
-func (sr *StreamResolver) StreamCount() int {
-	sr.mu.RLock()
-	defer sr.mu.RUnlock()
-	return len(sr.streams)
 }
 
 // ValidateSubjects checks if all given subjects can be mapped to streams
