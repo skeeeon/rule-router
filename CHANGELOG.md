@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-22
+
 ### Breaking changes
 - **`debounce` is no longer accepted**; the block has been called `throttle` since it was renamed. A rule that still uses it fails to load, with an error naming the place to change. The settings inside are the same. A KV rule that uses it is rejected when the router starts, so check the bucket before upgrading.
 - **Some durable consumers are renamed.** `a.b` and `a-b` produced the same consumer name, so the second rule took over the first one's consumer and the first stopped getting its messages. Names that could clash now end in a short hash. This affects trigger subjects containing `-` or a space, the literal word `wildcard`, or a `multi` token followed by `*`; other consumers keep their names. A renamed consumer starts at `deliverPolicy`: with the default `new`, messages still pending on the old one are not processed. Before upgrading, let those consumers drain. Afterwards remove the old ones with `nats consumer rm`. Subjects containing `/`, which could not be consumed at all, now work.
@@ -397,6 +399,7 @@
 - Signature verification
 - Rule-cli utility
 
+[0.27.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.27.0
 [0.26.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.26.0
 [0.25.1]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.1
 [0.25.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.0
