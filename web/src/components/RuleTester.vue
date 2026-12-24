@@ -1,7 +1,7 @@
 <script setup>
 // Runs the rule at the cursor through the engine as you type.
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { callEvaluateRule } from '../utils/wasm.js'
+import { callEvaluateRule, getWasmState } from '../utils/wasm.js'
 import { example } from '../utils/document.js'
 import { describe, nextRuns, PRESETS } from '../utils/cron.js'
 
@@ -27,6 +27,7 @@ const time = ref('')
 
 const result = ref(null)
 const error = ref('')
+const loading = ref(false) // the first test waits for the engine to download
 const broken = ref(false) // the engine does not accept the rule; the editor says why
 
 const trigger = computed(() => props.rule?.trigger || {})
@@ -102,13 +103,16 @@ async function run() {
   let problem = ''
   if (type.value && !needsMessage.value) {
     try {
-      next = await callEvaluateRule(props.source, message.value, options())
+      const opts = options()
+      loading.value = !getWasmState().ready
+      next = await callEvaluateRule(props.source, message.value, opts)
       problem = next.error || ''
     } catch (e) {
       problem = e.message
     }
   }
   if (mine !== latest) return
+  loading.value = false
   broken.value = !!next?.validationError
   result.value = broken.value ? null : next
   error.value = problem
@@ -187,6 +191,7 @@ onUnmounted(() => clearTimeout(timer))
       </details>
 
       <p v-if="needsMessage" class="hint tester-prompt">Paste a sample message to see what this rule does with it.</p>
+      <p v-else-if="loading" class="hint tester-prompt">Downloading the rule engine. This can take a moment the first time.</p>
       <p v-if="broken" class="hint tester-prompt">The test runs once the engine accepts the rule.</p>
       <div v-if="error" class="status error">{{ error }}</div>
 

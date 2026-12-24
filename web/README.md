@@ -51,7 +51,7 @@ npm ci
 npm run build
 ```
 
-This needs Go as well as Node, because it builds the rule engine too. Static files are output to `dist/`. Serve all of them, at the root of a site, with any static file server.
+This needs Go as well as Node, because it builds the rule engine too. Static files are output to `dist/`. Serve all of them, at the root of a site, with any static file server. Have it compress them, which cuts the first load from about 11 MB to 3 MB: in Caddy, `encode zstd gzip`.
 
 ## WASM Build
 

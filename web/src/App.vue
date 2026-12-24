@@ -45,7 +45,7 @@ const fields = computed(() => parseAndExtract(file.value.sample).fields)
 
 // --- What the engine says about each file ---
 
-const problems = reactive({}) // file id -> { message, from, to } or null
+const problems = reactive({}) // file id -> { message, from, to }, null when accepted, undefined until checked
 const engineError = ref('')
 const checked = new Map()
 let checkTimer = null
@@ -62,7 +62,8 @@ async function checkAll() {
     try {
       const problem = await checkFile(read(f))
       if (f.text !== text) continue // edited meanwhile; the next check is on its way
-      problems[f.id] = problem
+      // An empty file has not been to the engine, so it is not accepted either.
+      problems[f.id] = read(f).rules.length ? problem : problem ?? undefined
       checked.set(f.id, text)
       engineError.value = ''
     } catch (e) {
@@ -304,6 +305,7 @@ onUnmounted(() => {
         <div class="verdict" :class="{ error: problems[file.id] && !problems[file.id].unsure, unsure: problems[file.id]?.unsure }" role="status">
           <button v-if="problems[file.id]" title="Go to the problem" @click="editor.goTo(problems[file.id].from)">{{ problems[file.id].message }}</button>
           <span v-else-if="problems[file.id] === null && rules.length">✓ The engine accepts this file</span>
+          <span v-else-if="rules.length && !engineError" class="hint">Checking…</span>
         </div>
       </main>
 
