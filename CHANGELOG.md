@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixes
+- **The web rule builder no longer runs with an old engine.** After an update, a browser could keep using its cached `tester.wasm`, and `npm run build` packaged whatever copy was on the disk. The page then said "tester.wasm is older than this page" and checked nothing. The build now makes the engine itself, and each build gives it a new address.
+
 ## [0.28.0] - 2026-12-24
 
 ### Breaking changes

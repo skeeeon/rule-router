@@ -35,28 +35,23 @@ For writing many rules, or writing them with an AI assistant, `rule-cli` (`lint`
 ```bash
 cd web
 npm install
+npm run engine   # needs Go; again after a change to the Go code
 npm run dev
 ```
 
 Open http://localhost:5173 in your browser.
 
-For checking and testing, build the WASM binary first (see [WASM Build](#wasm-build) below).
-
-`npm test` adds every offered option to every shipped rule and asks the engine whether it accepts the result, so build the WASM binary first; without it those checks are skipped.
+`npm test` adds every offered option to every shipped rule and asks the engine whether it accepts the result, so run `npm run engine` first; without it those checks are skipped.
 
 ## Build for Production
 
 ```bash
-# 1. Build the WASM test engine
-GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o web/public/tester.wasm ./cmd/wasm/
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/public/
-
-# 2. Build the web UI
 cd web
+npm ci
 npm run build
 ```
 
-Static files are output to `dist/`. Serve them with any static file server. The WASM binary and `wasm_exec.js` must be served alongside `index.html`.
+This needs Go as well as Node, because it builds the rule engine too. Static files are output to `dist/`. Serve all of them, at the root of a site, with any static file server.
 
 ## WASM Build
 
@@ -64,13 +59,7 @@ The rule tester compiles the Go rule engine to WebAssembly so rules can be evalu
 
 ### Building
 
-```bash
-# From the repository root:
-GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o web/public/tester.wasm ./cmd/wasm/
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/public/
-```
-
-This produces two files in `web/public/`:
+`npm run engine` builds it, and `npm run build` does so first. It produces two files in `web/public/`:
 - **tester.wasm** (~11 MB, much smaller compressed) — the compiled rule engine
 - **wasm_exec.js** (~17 KB) — Go's WASM runtime support
 

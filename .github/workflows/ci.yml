@@ -107,12 +107,7 @@ jobs:
           go-version-file: go.mod
 
       # The tests check the editor's suggestions against the real engine.
-      - name: Build the test engine
-        working-directory: .
-        run: |
-          GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o web/public/tester.wasm ./cmd/wasm/
-          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/public/
-
       - run: npm ci
+      - run: npm run engine
       - run: npm test
       - run: npm run build

@@ -22,7 +22,7 @@ export async function loadWasm() {
     try {
       const go = new globalThis.Go()
       const result = await WebAssembly.instantiateStreaming(
-        fetch('/tester.wasm'),
+        fetch(`/tester.wasm?v=${import.meta.env.VITE_BUILD}`),
         go.importObject,
       )
       // Run the Go main() which registers evaluateRule on globalThis
@@ -55,7 +55,7 @@ export async function callEvaluateRule(yamlStr, messageStr, options) {
 export async function callValidateRules(yamlStr, forKV = false) {
   await loadWasm()
   if (typeof globalThis.validateRules !== 'function') {
-    throw new Error('tester.wasm is older than this page; rebuild it')
+    throw new Error('tester.wasm is older than this page. Build both with "npm run build" and deploy them together')
   }
   return globalThis.validateRules(yamlStr, forKV)
 }

@@ -215,9 +215,8 @@ go build -o nats-auth-manager ./cmd/nats-auth-manager
 # Build the CLI
 go build -o rule-cli ./cmd/rule-cli
 
-# Build the WASM test engine for the web UI (optional)
-GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o web/public/tester.wasm ./cmd/wasm/
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/public/
+# Build the web UI into web/dist (optional; needs Node)
+cd web && npm ci && npm run build
 ```
 
 ### 2. Configure NATS Streams

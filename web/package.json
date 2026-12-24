@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "engine": "node build-engine.mjs",
+    "build": "npm run engine && vite build",
     "preview": "vite preview",
     "test": "node --test"
   },
