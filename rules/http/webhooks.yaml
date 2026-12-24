@@ -27,7 +27,7 @@
           "event": "pr_opened",
           "repo": "{repository.name}",
           "pr_number": {number},
-          "author": "{user.login}",
+          "author": "{pull_request.user.login}",
           "title": "{pull_request.title}",
           "url": "{pull_request.html_url}",
           "timestamp": "{@timestamp()}",
@@ -38,6 +38,7 @@
         X-Event-Type: "pull_request"
 
 # Example 2: Generic Webhook Router
+# `merge` keeps the whole request body and adds the fields below to it.
 - trigger:
     http:
       path: "/webhooks/generic"
@@ -45,11 +46,11 @@
   action:
     nats:
       subject: "webhooks.received.{@method}"
+      merge: true
       payload: |
         {
           "path": "{@path}",
           "method": "{@method}",
-          "data": {data},
           "received_at": "{@timestamp()}"
         }
 
@@ -79,6 +80,7 @@
 # Example 4: Multi-tenant webhook with a wildcard path
 # `*` matches exactly one path segment (same semantics as NATS subject
 # wildcards), so one rule serves every tenant; {@path.1} recovers the segment.
+# Sample body: {"type": "user.created", "data": {"id": 42}}
 - trigger:
     http:
       path: "/webhooks/*/events"
@@ -149,7 +151,7 @@
 # Every value is a string (types are never inferred — a PIN of "007" must not
 # become 7), but conditions coerce, so `gte: 80` below works against "93".
 # Quote optional fields in templates: an unresolved variable renders empty, so
-# "card": {card_value} would produce invalid JSON when the field is omitted.
+# "card": {card_value} makes the action fail when the field is omitted.
 #
 # The reader also sends the person's name, and the rule does not forward it:
 # a person goes on the bus by id, and the application that owns the person
@@ -256,7 +258,6 @@
       method: "POST"
       headers:
         Content-Type: "application/json"
-        Authorization: "Token token=YOUR_PAGERDUTY_TOKEN"
       payload: |
         {
           "routing_key": "YOUR_ROUTING_KEY",
@@ -356,6 +357,7 @@
         maxDelay: "10s"
 
 # Example 9: Time-based webhook delivery
+# Sample message: {"data": {"orders": 128, "revenue": 5400}}
 - trigger:
     nats:
       subject: "reports.daily"

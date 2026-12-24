@@ -450,6 +450,7 @@ There is no dedicated dead-letter *subject*. Delivery semantics are governed ent
 - A message that **panics** during processing is **terminated** (`msg.Term()`) immediately so it cannot loop.
 - A message that **fails** processing is **NAK'd with a 5-second delay** and redelivered until `maxDeliver` is reached, after which JetStream stops redelivering it. The delay gives a briefly unavailable downstream time to recover, so a retry isn't wasted against it milliseconds after the first failure. A failure caused by shutdown cancelling the actions is NAK'd with no delay.
 - A message whose failed actions **all failed permanently** (an outbound 4xx other than 408/429) is **terminated** rather than NAK'd — redelivery would fail the same way.
+- A message whose action **cannot be built** (the payload is not valid JSON, or a subject value is not a single token) is not redelivered, because it would fail the same way again. The reason is logged as `failed to process action`.
 - Payloads that are not JSON but are valid UTF-8 are evaluated as a raw string (`{@value}`) rather than rejected. A payload that is neither fails evaluation and is NAK'd like any other failure, so it is redelivered until `maxDeliver`.
 
 ### Duplicate publishes

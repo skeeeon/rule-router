@@ -12,8 +12,13 @@
 # Example 1: Geocoding service answered from a KV cache, load-balanced via a
 # queue group so multiple router instances share the request load.
 #
+# The lookup key is a ZIP code because a KV key cannot contain spaces. If the key is
+# not in the bucket the reply cannot be built, so the requester gets none and times out.
+#
 # Test with:
-#   nats req services.geocode '{"address":"1600 Amphitheatre Pkwy","country":"US"}'
+#   nats kv add geocache
+#   nats kv put geocache 94043 '{"lat":37.42,"lng":-122.08}'
+#   nats req services.geocode '{"zip":"94043","country":"US"}'
 - trigger:
     nats:
       subject: "services.geocode"
@@ -31,9 +36,9 @@
         Content-Type: "application/json"
       payload: |
         {
-          "address": "{address}",
-          "lat": {@kv.geocache.{address}:lat},
-          "lng": {@kv.geocache.{address}:lng},
+          "zip": "{zip}",
+          "lat": {@kv.geocache.{zip}:lat},
+          "lng": {@kv.geocache.{zip}:lng},
           "resolvedAt": "{@timestamp()}"
         }
 

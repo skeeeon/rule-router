@@ -13,6 +13,7 @@
 - **Text from a message can no longer break or change a JSON payload.** Values were inserted as they were, so a quote in a field produced invalid JSON, and a crafted value such as `x","level":"critical` could override a field the rule had set. Text is now escaped. Payloads that are not JSON are unchanged. This applies to NATS, HTTP and `respond` actions, `merge` and `forEach`.
 - **A synchronous route returns `500` when its response cannot be built**, instead of the `404` that means no condition matched.
 - **`rule-cli check`, `rule-cli test` and the web tester show why an action failed** instead of reporting that the rule did not match.
+- **Examples that could not work are corrected.** Some examples in the documentation, `rules/` and the `rule-cli` templates loaded but could never produce a usable message: the GitHub push template read a `size` field GitHub does not send, the PagerDuty one posted to an endpoint that rejects its payload, the geocoding service used a street address as a KV key, and the form webhook left ids unquoted. The auth manager's OAuth2 example no longer names Stripe, which does not support the client-credentials grant; `docker-compose.yml` passes `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` in place of the `STRIPE_*` names.
 
 ## [0.27.0] - 2026-12-22
 

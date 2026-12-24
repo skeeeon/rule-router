@@ -8,9 +8,10 @@
 #   - env var:  secret: "${GITHUB_WEBHOOK_SECRET}"   (expanded at load time)
 #   - KV ref:   secret: "{@kv.secrets.github}"        (resolved per request)
 #
-# Generic scheme only (algorithm: sha256|sha1, encoding: hex|base64, optional
-# prefix). Timestamp-signed variants (Stripe t=…,v1=…; Slack v0:ts:body) are
-# out of scope.
+# These examples use the generic scheme (algorithm: sha256|sha1, encoding:
+# hex|base64, optional prefix). For providers that sign a timestamp too, set
+# `scheme: stripe`, `slack` or `standardwebhooks` and only `secret`; see
+# docs/02-gateway.md.
 
 # Example 1: GitHub — HMAC-SHA256, hex, "sha256=" prefix; secret from env.
 # Verify: printf '<body>' | openssl dgst -sha256 -hmac "$GITHUB_WEBHOOK_SECRET"

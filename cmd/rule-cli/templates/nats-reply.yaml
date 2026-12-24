@@ -6,7 +6,8 @@
 # multiple responder instances.
 #
 # Example Use Case: A geocoding service answered from a KV cache.
-# Test with:  nats req services.geocode '{"address":"...","country":"US"}'
+# The lookup key is a ZIP code because a KV key cannot contain spaces.
+# Test with:  nats req services.geocode '{"zip":"94043","country":"US"}'
 #
 - name: "Answer geocode requests from KV"
   trigger:
@@ -26,8 +27,8 @@
         Content-Type: "application/json"
       payload: |
         {
-          "address": "{address}",
-          "lat": {@kv.geocache.{address}:lat},
-          "lng": {@kv.geocache.{address}:lng},
+          "zip": "{zip}",
+          "lat": {@kv.geocache.{zip}:lat},
+          "lng": {@kv.geocache.{zip}:lng},
           "resolvedAt": "{@timestamp()}"
         }

@@ -13,7 +13,7 @@
     operator: and
     items:
       # You can also use KV lookups in conditions.
-      # This rule only runs if the device is marked as 'active' in the KV store.
+      # This rule only runs if the customer is marked as 'active' in the KV store.
       # Syntax: @kv.bucket.key:json.path
       - field: "{@kv.customers.{customer_id}:active}"
         operator: eq

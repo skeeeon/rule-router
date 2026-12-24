@@ -123,7 +123,7 @@ onUnmounted(() => { document.removeEventListener('keydown', onEscape) })
 
           <h3>String</h3>
           <table class="help-table"><tbody>
-            <tr><td class="mono">contains</td><td>Field contains substring</td></tr>
+            <tr><td class="mono">contains</td><td>Field contains substring, or array contains value</td></tr>
             <tr><td class="mono">not_contains</td><td>Field does not contain substring</td></tr>
           </tbody></table>
 
@@ -159,7 +159,7 @@ onUnmounted(() => { document.removeEventListener('keydown', onEscape) })
 
           <h3>Numeric vs String</h3>
           <table class="help-table"><tbody>
-            <tr><td class="mono">{temperature}</td><td>Unquoted — preserves number type</td></tr>
+            <tr><td class="mono">{temperature}</td><td>Unquoted — preserves number type; the action fails if it is missing or not a number</td></tr>
             <tr><td class="mono">"{temperature}"</td><td>Quoted — always a string</td></tr>
           </tbody></table>
 

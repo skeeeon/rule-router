@@ -15,8 +15,8 @@
   action:
     nats:
       subject: alerts.bedroom-temperature
-      # Templates substitute raw text: wrap string fields in quotes, leave
-      # numbers bare. No `#` comments in here — the block is the payload.
+      # Wrap string fields in quotes and leave numbers bare. The result must be
+      # valid JSON. No `#` comments in here — the block is the payload.
       payload: |
         {
           "alert": "High bedroom temperature!",

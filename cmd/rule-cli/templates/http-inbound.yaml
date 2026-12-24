@@ -36,6 +36,6 @@
           "source": "http-gateway",
           "repo": "{repository.full_name}",
           "pusher": "{pusher.name}",
-          "commit_count": {size},
+          "commit": "{after}",
           "received_at": "{@timestamp()}"
         }

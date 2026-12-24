@@ -94,23 +94,30 @@ These use the process's local time zone (the `TZ` environment variable; containe
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `{@kv.bucket.key}` | Lookup value from KV store | `@kv.users.username` |
-| `{@kv.bucket.key:field}` | Lookup value from KV store with JSON path | `@kv.users.{userId}:name` |
-| `{@kv.bucket.key:nested.field}` | Nested field access in KV value | `@kv.config.app:db.host` |
+| `{@kv.bucket.key}` | Lookup value from KV store | `{@kv.users.username}` |
+| `{@kv.bucket.key:field}` | Lookup value from KV store with JSON path | `{@kv.users.{user_id}:name}` |
+| `{@kv.bucket.key:nested.field}` | Nested field access in KV value | `{@kv.config.app:db.host}` |
 
 **Syntax:** `{@kv.{bucketName}.{keyName}:jsonPath.nestedValue}`
 
-**Examples:**
+**Examples** (in a condition's `items`):
 ```yaml
-# Simple field access
-field: "{@kv.device_status.sensor-123}"
+# Whole value
+- field: "{@kv.device_status.sensor-123}"
+  operator: eq
+  value: "online"
 
 # Variable in key name and JSON path
-field: "{@kv.users.{user_id}:permissions}"
+- field: "{@kv.users.{user_id}:permissions}"
+  operator: contains
+  value: "admin"
 
 # Nested JSON path
-field: "{@kv.config.app:database.connection.host}"
+- field: "{@kv.config.app:database.connection.host}"
+  operator: exists
 ```
+
+A KV key may contain only letters, digits, `-`, `_`, `/`, `=` and `.`. A lookup built from anything else, such as a street address with spaces, never finds a value.
 
 Any variable can be nested in the key, in conditions and payloads alike: `{@kv.access_control.{@signature.pubkey}:active}`. If a nested variable does not resolve, the lookup counts as missing. Nested values are inserted as plain text and never expanded again, and a value containing `:` does not resolve, because `:` separates the key from the JSON path.
 
@@ -166,7 +173,7 @@ Four things to know:
 
 **Arguments are literals, separated by commas, with no quoting or escaping.** A value cannot contain a comma or a space: `{@random.choice(open,closed)}` works, `{@random.choice(door open,door closed)}` cannot be expressed. Nested templates *are* allowed — `{@random.int(1,{max})}` resolves `{max}` first — but a call written that way is checked at runtime rather than at load.
 
-**Malformed calls are rejected at load.** `{@random.int(a,100)}` fails at startup (or on KV hot-reload) with the offending call quoted, rather than rendering an empty string mid-payload and producing invalid JSON at runtime.
+**Malformed calls are rejected at load.** `{@random.int(a,100)}` fails at startup (or on KV hot-reload) with the offending call quoted, rather than failing the action on every message.
 
 **A redelivered message re-evaluates.** For a JetStream router rule, a redelivery renders a *new* random value, so a redelivered temperature reading differs from the first attempt. Schedule rules have no redelivery and are unaffected — which is the intended use case, so this is a footnote rather than a warning. Publish retries are also unaffected: the payload is rendered once, before the retry loop, so every attempt sends identical bytes.
 

@@ -11,10 +11,11 @@
 # Prerequisite: nats kv add owntracks --history=5
 #
 # Absent fields carry meaning in OwnTracks: no "inregions" means outside every
-# region, no "ssid" means off Wi-Fi. A missing ssid already renders as "", but a
-# missing array would render as nothing and corrupt the JSON, so the two rules
-# below split on inregions — exactly one fires per location message, and
-# leaving a region overwrites the entry with [] instead of leaving it stale.
+# region, no "ssid" means off Wi-Fi. A missing ssid renders as "" inside its
+# quotes, but a missing array would leave a hole in the JSON and fail the action,
+# so the two rules below split on inregions — exactly one fires per location
+# message, and leaving a region overwrites the entry with [] instead of leaving
+# it stale.
 #
 # Sample subject: owntracks.brian.3C2CAFDE-AE65-4001-8EEB-2311CCC45B6D
 # Sample message:

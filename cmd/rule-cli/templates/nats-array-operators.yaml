@@ -1,4 +1,4 @@
-# templates/array-operators.yaml
+# templates/nats-array-operators.yaml
 #
 # A rule demonstrating array operators (any, all, none) in conditions.
 # This allows you to pre-filter batch messages before they are processed further,

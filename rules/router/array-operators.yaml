@@ -55,7 +55,7 @@
           "timestamp": "{@timestamp()}"
         }
 
-# Example 3: String Contains (Backward compatible)
+# Example 3: String Contains
 # Message: {"name": "John Smith", "email": "john.smith@example.com"}
 - trigger:
     nats:
@@ -65,7 +65,7 @@
     items:
       - field: "{name}"
         operator: contains
-        value: "Smith"  # ✅ String substring match still works
+        value: "Smith"  # ✅ Also matches a substring
       
       - field: "{email}"
         operator: contains
@@ -363,28 +363,27 @@
 # EDGE CASES AND BEST PRACTICES
 # ============================================================================
 
-# Example 13: Empty Arrays and Null Values
-# Message: {"item_id": "item-111", "tags": [], "categories": null}
+# Example 13: Empty and Missing Arrays
+# Message: {"item_id": "item-111", "tags": []}
 - trigger:
     nats:
       subject: items.validate
   conditions:
     operator: and
     items:
-      # ✅ Empty array: [] contains "something" → false
+      # ✅ Empty array: [] contains nothing, so not_contains is true
+      # A missing or null field is different: every operator except not_exists
+      # is false on it, so add a not_exists rule to catch items with no tags field
       - field: "{tags}"
-        operator: contains
-        value: "important"  # False if tags is empty array
-      
-      # ✅ Null handling: null will not match arrays
-      # The condition will evaluate to false
+        operator: not_contains
+        value: "important"
   action:
     nats:
       subject: items.needs-tags
       payload: |
         {
           "item_id": "{item_id}",
-          "issue": "missing_tags",
+          "issue": "missing_important_tag",
           "timestamp": "{@timestamp()}"
         }
 

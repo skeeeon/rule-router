@@ -86,13 +86,13 @@ Form bodies are what HTML form posts and many embedded/industrial devices send. 
   action:
     nats:
       subject: "access.{device_id}.identified"
-      payload: '{"userId": {user_id}, "confidence": "{confidence}"}'
+      payload: '{"userId": "{user_id}", "confidence": "{confidence}"}'
 ```
 
 Four things to know about form bodies:
 
 1. **Every value is a string.** Types are not inferred, because inferring them corrupts data — a PIN of `007` would become `7`. Conditions coerce transparently, so `gte: 80` above works against the string `"93"`.
-2. **Quote optional fields in payload templates.** An unresolved variable renders as an empty string, so `"card": {card_value}` on a request that omits `card_value` is not valid JSON, and the action fails. Write `"card": "{card_value}"` for anything the sender may leave out.
+2. **Quote form fields in payload templates.** Unquoted, `"card": {card_value}` is not valid JSON when the sender omits the field, or when its value is not a JSON number (`007`, `A12`), and the action fails. Write `"card": "{card_value}"`.
 3. **A repeated field becomes an array,** reachable as `{tag.0}` or via `forEach`.
 4. **A malformed body is rejected** rather than partially parsed. This is stricter than the JSON path on purpose: a silently dropped field reads as absent and can flip a condition instead of raising an error.
 
@@ -164,12 +164,16 @@ Some providers sign `timestamp + body` so a captured request can't be replayed l
 hmac:
   scheme: stripe
   secret: "${STRIPE_WEBHOOK_SECRET}"     # the whsec_… value, used as-is
+```
 
+```yaml
 # Slack — X-Slack-Request-Timestamp + X-Slack-Signature: v0=…
 hmac:
   scheme: slack
   secret: "${SLACK_SIGNING_SECRET}"
+```
 
+```yaml
 # Standard Webhooks (Svix, Clerk, Resend, OpenAI, …) — webhook-id / webhook-timestamp / webhook-signature
 hmac:
   scheme: standardwebhooks
@@ -206,13 +210,15 @@ A NATS trigger with an HTTP action calls an external API in response to an inter
     http:
       url: "https://events.pagerduty.com/v2/enqueue"
       method: "POST"
-      headers:
-        Authorization: "Token ${PAGERDUTY_TOKEN}"
       payload: |
         {
-          "routing_key": "...",
+          "routing_key": "${PAGERDUTY_ROUTING_KEY}",
           "event_action": "trigger",
-          "payload": {"summary": "{message}"}
+          "payload": {
+            "summary": "{message}",
+            "source": "{@subject}",
+            "severity": "critical"
+          }
         }
       retry:
         maxAttempts: 3
@@ -321,7 +327,7 @@ An HTTP-triggered rule with `action.nats` and `request: true` turns the request 
 - **First match wins.** If multiple rules match, the first (in load order) with a respond/request action produces the single HTTP response; other matching rules' plain NATS publishes still fire as side-effects.
 - **No match this time.** If the path has a synchronous rule but conditions don't match on this request (so no respond/request action fires), the gateway returns `404 Not Found`.
 - **Status mapping for the bridge:** a successful reply → `200` with the reply body (and the reply's `Content-Type` header, defaulting to `application/json`); no responder on the subject → `503 Service Unavailable`; timeout (per `timeout`, default `5s`) → `504 Gateway Timeout`; any other request failure → `502 Bad Gateway`.
-- **Evaluation errors:** if the request cannot be evaluated at all (for example a malformed form body), a synchronous route returns `500 Internal Server Error`.
+- **Evaluation errors:** if the request cannot be evaluated at all (for example a malformed form body), or a rule matched but its response could not be built (for example a payload that is not valid JSON), a synchronous route returns `500 Internal Server Error`. The reason is in the log.
 
 > **Deployment note:** the HTTP server's `writeTimeout` must exceed the bridge `timeout`, or a slow responder's reply can be cut off before it is written. Size `http.server.writeTimeout` accordingly.
 

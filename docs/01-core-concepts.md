@@ -114,7 +114,7 @@ This consistent syntax applies to both the `field` (left side) and `value` (righ
 - KV lookups: `{@kv.device_status.{device_id}:status}`
 
 **Values can be:**
-- Templates (for variable comparisons): `{threshold}`, `{@kv.config:max_temp}`
+- Templates (for variable comparisons): `{threshold}`, `{@kv.config.limits:max_temp}`
 - Literals: `30`, `"active"`, `true`
 
 ### Basic Condition Examples
@@ -167,9 +167,9 @@ conditions:
 
 There is no `not` group; to act on a missing field use the `not_exists` operator.
 
-### Variable-to-Variable Comparisons (NEW!)
+### Variable-to-Variable Comparisons
 
-The rule engine now supports comparing variables to other variables, enabling dynamic thresholds and cross-field validation:
+A condition can compare one variable with another, enabling dynamic thresholds and cross-field validation:
 
 ```yaml
 conditions:
@@ -299,10 +299,10 @@ action:
 ```yaml
 action:
   http:
-    url: "https://api.pagerduty.com/incidents"
+    url: "https://api.example.com/incidents"
     method: "POST"
     headers:
-      Authorization: "Token ${PAGERDUTY_TOKEN}" # Env vars: file rules only
+      Authorization: "Bearer ${API_TOKEN}" # Env vars: file rules only
     payload: '{"service": "app-alerts", "message": "{alert_message}"}'
     retry:
       maxAttempts: 3
@@ -378,7 +378,7 @@ By default every flow is fire-and-forget: a rule receives an event and publishes
       queue: "geocoders"
   action:
     respond:
-      payload: '{"lat": {@kv.geocache.{address}:lat}}'
+      payload: '{"lat": {@kv.geocache.{zip}:lat}}'
 
 # HTTP↔NATS bridge: expose a NATS service as an HTTP endpoint
 - trigger:
@@ -587,7 +587,8 @@ For a secret in a KV rule, store it in a KV bucket and reference it as `{@kv.buc
 # Use ${VARIABLE_NAME} in condition and action fields (see the list below)
 action:
   http:
-    url: "https://api.example.com"
+    url: "https://api.example.com/reports"
+    method: "POST"
     headers:
       Authorization: "Bearer ${API_TOKEN}"
 ```
@@ -621,7 +622,7 @@ action:
     url: "${API_BASE_URL}/incidents"
     method: "POST"
     headers:
-      Authorization: "Token ${PAGERDUTY_TOKEN}"
+      Authorization: "Bearer ${API_TOKEN}"
       X-Environment: "${DEPLOY_ENV}"
     payload: '{"service": "${SERVICE_NAME}"}'
 ```
@@ -651,7 +652,7 @@ If an environment variable is not set, the system will:
 
 1. **Log a warning** with details about the missing variable
 2. **Substitute with an empty string**
-3. **Continue loading** the rule (non-fatal)
+3. **Continue loading** the rule, unless the empty value makes it invalid. A URL that starts with an unset `${API_BASE_URL}` has no host, so that rule fails to load
 
 **Best Practice**: Always set required environment variables before starting the application, or the rule may not work as intended.
 

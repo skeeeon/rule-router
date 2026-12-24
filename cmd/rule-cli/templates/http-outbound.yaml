@@ -11,20 +11,24 @@
       subject: "alerts.critical.>"
   action:
     http:
-      # The URL of the external API to call. Can use variables.
-      url: "https://api.pagerduty.com/incidents"
+      # The URL of the external API to call. Variables may be used after the host.
+      url: "https://events.pagerduty.com/v2/enqueue"
       # The HTTP method for the request.
       method: "POST"
       headers:
         Content-Type: "application/json"
-        # Use environment variables for secrets like API keys.
-        Authorization: "Token ${PAGERDUTY_TOKEN}"
+      # Use environment variables for secrets like API keys (file rules only).
       payload: |
         {
-          "summary": "{alert_message}",
-          "source": "{@subject}",
-          "incident_id": "{incident_id}",
-          "timestamp": "{@timestamp()}"
+          "routing_key": "${PAGERDUTY_ROUTING_KEY}",
+          "event_action": "trigger",
+          "dedup_key": "{incident_id}",
+          "payload": {
+            "summary": "{alert_message}",
+            "source": "{@subject}",
+            "severity": "critical",
+            "timestamp": "{@timestamp()}"
+          }
         }
       # (Optional) Configure retries for reliable delivery.
       retry:

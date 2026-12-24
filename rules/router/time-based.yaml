@@ -1,5 +1,8 @@
 # Time-Based Rule Examples for rule-router
 # Demonstrates time evaluation capabilities using @ system fields with NATS subjects
+#
+# Unquoted variables such as {temperature}, {data} and {task_data} copy a number,
+# object or array as it is. The message must contain them, or the action fails.
 
 # Business Hours Temperature Alert
 # Only alerts during business hours (9 AM - 5 PM, weekdays)

@@ -75,7 +75,7 @@ rule-cli check --rule idface.yaml --message body.form \
 rule-cli check --rule idface.yaml --message body.form
 ```
 
-Two adjacent symptoms:
+Three adjacent symptoms:
 
 - **`rendered payload is not valid JSON` in the logs, and nothing is published.** An unresolved variable renders as an empty string, so `"card": {card_value}` becomes `"card": ` when the sender omits that field. Text in an unquoted variable has the same effect. Quote every optional scalar: `"card": "{card_value}"`. An optional array or object cannot be quoted — split the rule on `exists` / `not_exists` instead ([09 Patterns — Writing to KV](./09-patterns.md#11-writing-to-kv-event--state)).
 - **`is not a single subject token` in the logs, and nothing is published.** A value used in the action's subject contains a dot, `*`, `>` or a space. Put it in the payload instead ([01 Core Concepts](./01-core-concepts.md#message-values-in-payloads-subjects-and-urls)).
@@ -99,7 +99,8 @@ Note that a query string never affects *routing* — if the path matches, the ru
 2. **Key doesn't exist** in the bucket. `nats kv get <bucket> <key>` to check.
 3. **JSON path syntax is off.** The colon separates the key from the path: `bucket.{var}:json.path`. The bucket name ends at the first dot, so a key with dots is fine — the colon is what divides key from path.
 4. **The KV value isn't JSON** but you used a JSON path. Without a colon, the whole value is returned as a string, with the local cache on or off.
-5. **Template substitution inside the key didn't resolve.** If `{customer_id}` isn't in the message, `{@kv.customers.{customer_id}:tier}` counts as missing. The same happens if the value contains a `:`.
+5. **The key contains a character KV does not allow**, such as a space. Only letters, digits, `-`, `_`, `/`, `=` and `.` work.
+6. **Template substitution inside the key didn't resolve.** If `{customer_id}` isn't in the message, `{@kv.customers.{customer_id}:tier}` counts as missing. The same happens if the value contains a `:`.
 
 In a payload template a missing KV value renders as an empty string. In a condition it counts as missing, so every comparison on it is `false` — silently. Add an `exists` check first if missing-vs-mismatched matters, or a `not_exists` rule to handle the miss explicitly:
 

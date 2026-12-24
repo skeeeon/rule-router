@@ -29,7 +29,7 @@
   conditions:
     operator: and
     items:
-      # Nested field access in conditions (NOW SUPPORTED!)
+      # Nested field access in conditions
       - field: "{device.type}"                     # ✅ Nested field access
         operator: eq
         value: "temperature"
@@ -222,7 +222,7 @@
     operator: and
     items:
       # Mix of top-level and nested conditions
-      - field: "{priority}"                       # ✅ Top-level field (backward compatible)
+      - field: "{priority}"                       # ✅ Top-level field
         operator: eq
         value: "high"
       - field: "{source}"                         # ✅ Top-level field
@@ -268,8 +268,8 @@
           }
         }
 
-# Example 5: Array Element Access (Note: Individual array items not supported, 
-# but you can access array properties like length if exposed by JSON unmarshaling)
+# Example 5: Deeply Nested Fields
+# An array element is reached by its index in the same way: {order.items.0.sku}
 # Sample message:
 # {
 #   "user": {

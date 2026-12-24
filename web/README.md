@@ -117,7 +117,7 @@ The **Test Rule** panel appears below the Action section in the rule editor. The
 
 The result shows:
 - Whether the rule matched or not
-- Each generated action with rendered subject/URL, payload, and headers
+- Each generated action with rendered subject/URL, payload, and headers, or the reason an action failed
 - For `forEach` rules: one action card per array element
 
 This is equivalent to running `rule-cli check --rule <yaml> --message <json>`.

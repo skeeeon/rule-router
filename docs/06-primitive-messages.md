@@ -142,10 +142,9 @@ The `@value` and `@items` field names are reserved for wrapping:
 - `@value`: Used for primitive values
 - `@items`: Used for arrays at root
 
-**Important:** These fields are **only added during wrapping**. Regular objects are never wrapped, so there's no conflict with user data:
+**Important:** These fields are **only added during wrapping**. Regular objects are never wrapped, so there's no conflict with user data. This object passes through unchanged:
 
 ```json
-// This object is NEVER wrapped - passes through unchanged
 {
   "@value": "user_data",
   "@items": [1, 2, 3],

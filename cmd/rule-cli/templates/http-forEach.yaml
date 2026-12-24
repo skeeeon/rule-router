@@ -3,13 +3,17 @@
 # A rule for the http-gateway to process a batch webhook. It iterates over
 # an array in the incoming HTTP request and publishes one NATS message per element.
 #
-# Example Use Case: Processing a Stripe event webhook that contains multiple
-# charge events in a single request.
+# Example Use Case: Processing a payment provider webhook that carries several
+# events in one request. (Stripe sends one event per request, so it needs no forEach.)
+#
+# Sample body:
+#   {"id": "wh_1", "created": 1730217600, "data": [
+#     {"id": "ch_1", "type": "charge.succeeded", "object": {"customer": "cus_1", "amount": 2500}}]}
 #
 - name: "Split webhook line items into events"
   trigger:
     http:
-      path: "/webhooks/stripe/batch"
+      path: "/webhooks/payments/batch"
       method: "POST"
   action:
     nats:
@@ -23,7 +27,7 @@
             operator: eq
             value: "charge.succeeded"
       # The NATS subject for each new message. Can use element fields.
-      subject: "stripe.charge.succeeded.{object.customer}"
+      subject: "payments.charge.succeeded.{object.customer}"
       # In the payload: fields from the current array element are accessed
       # directly with {field}; fields from the root webhook body MUST use the
       # {@msg...} prefix; system and HTTP context variables ({@timestamp()},

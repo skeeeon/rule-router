@@ -376,12 +376,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-      
-      - name: Build rule-cli
-        run: go build -o rule-cli ./cmd/rule-cli
+      - name: Install rule-cli
+        run: gh release download --repo skeeeon/rule-router --pattern '*_linux_amd64.tar.gz' --output - | tar -xz rule-cli
+        env:
+          GH_TOKEN: ${{ github.token }}
       
       - name: Lint Rules
         run: ./rule-cli lint --rules ./rules

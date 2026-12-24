@@ -72,14 +72,15 @@
         }
 
 # Example 3: Mixed Pattern for IoT Device Management
-# Matches: devices.sensor001.data, devices.camera002.status, devices.lock003.battery
+# Subscribes to devices.sensor001.data, devices.camera002.status, devices.lock003.battery;
+# the condition then keeps only the sensors
 - trigger:
     nats:
       subject: devices.*.* 
   conditions:
     operator: and
     items:
-      - field: "{@subject.1}"           # Device ID must start with known prefix
+      - field: "{@subject.1}"           # Device ID must contain "sensor"
         operator: contains
         value: "sensor"
       - field: "{device_status}"
@@ -96,7 +97,7 @@
           "device_info": {
             "status": "{device_status}",
             "last_seen": "{last_seen}",
-            "battery_level": {battery_level}
+            "battery_level": "{battery_level}"
           },
           "routing": {
             "from_subject": "{@subject}",
@@ -143,8 +144,7 @@
               "total_tokens": "{@subject.count}",
               "department": "{@subject.1}",
               "team": "{@subject.2}",
-              "process": "{@subject.3}",
-              "action": "{@subject.4}"
+              "process": "{@subject.3}"
             }
           },
           "timing": {
@@ -177,7 +177,8 @@
         }
 
 # Example 6: Subject Token Conditional Logic
-# Route based on subject structure  
+# Route based on subject structure. A health message may carry no response_time or
+# error_rate, so both are quoted: a missing value then renders as "" in valid JSON.
 - trigger:
     nats:
       subject: monitoring.>
@@ -210,8 +211,8 @@
           "service": "{@subject.2}",
           "metrics": {
             "status": "{status}",
-            "response_time": {response_time},
-            "error_rate": {error_rate}
+            "response_time": "{response_time}",
+            "error_rate": "{error_rate}"
           },
           "analysis": {
             "subject_tokens": "{@subject.count}",
@@ -226,6 +227,9 @@
 
 # Example 7: Wildcard in Action Subject (Advanced Usage)
 # Shows dynamic routing based on message content AND subject
+# A value used in a subject must be a single token: "us-west" works, "us.west" fails.
+# Sample message: {"severity": "critical", "region": "us-west",
+#   "description": "Database down", "affected_systems": ["billing", "orders"]}
 - trigger:
     nats:
       subject: events.*

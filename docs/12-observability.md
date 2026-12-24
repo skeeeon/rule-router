@@ -71,7 +71,7 @@ Types: **C** = Counter, **G** = Gauge, **H** = Histogram. "Feature" indicates wh
 | `actions_total` | C | `status` = `success` \| `error` \| `skipped` | all | Actions executed, by outcome. `skipped` = an HTTP action matched on the router but `features.gateway` is disabled, so nothing executed it. |
 | `actions_by_type_total` | C | `type` = `templated` \| `passthrough` \| `merge` | all | Actions by payload mode. |
 | `action_publish_failures_total` | C | — | all | NATS publish failures for actions. The scheduler also counts failed HTTP actions and recovered job panics here. |
-| `template_operations_total` | C | `status` = `success` \| `error` | all | Action-evaluation outcomes: `success` once per action produced, `error` once per matched rule whose action failed to evaluate (for example a `forEach` field that is missing, is not an array, or is longer than `forEach.maxIterations`). |
+| `template_operations_total` | C | `status` = `success` \| `error` | all | Action-evaluation outcomes: `success` once per action produced, `error` once per matched rule whose action failed to evaluate (for example a payload that is not valid JSON, a subject value that is not a single token, or a `forEach` field that is missing, is not an array, or is longer than `forEach.maxIterations`). |
 
 ### NATS connection
 
@@ -151,7 +151,7 @@ Each rule runs as a singleton, so a fire that comes due while the previous one i
 Useful derived signals:
 
 - `rate(scheduler_job_runs_total{status="singleton_rescheduled"}[5m]) > 0` means a rule is firing faster than it can complete. Either lengthen the cron interval or speed up the action.
-- `histogram_quantile(0.95, rate(scheduler_job_duration_seconds_bucket[5m])) by (cron)` against the `interval` in the rule's `registered schedule rule` startup log confirms the diagnosis.
+- `histogram_quantile(0.95, sum by (le, cron) (rate(scheduler_job_duration_seconds_bucket[5m])))` against the `interval` in the rule's `registered schedule rule` startup log confirms the diagnosis.
 
 > Both metrics label `cron` with the rule's raw cron expression, so cardinality is bounded by the number of distinct schedules in the rule set. Rules sharing an expression aggregate into one series.
 

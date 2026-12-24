@@ -22,8 +22,8 @@ nats kv add tokens
 ### 2. Set Environment Variables
 
 ```bash
-export STRIPE_CLIENT_ID="ca_xxx"
-export STRIPE_CLIENT_SECRET="sk_test_xxx"
+export OAUTH_CLIENT_ID="my-client"
+export OAUTH_CLIENT_SECRET="my-secret"
 ```
 
 ### 3. Configure Provider
@@ -43,14 +43,14 @@ logging:
   encoding: json
 
 providers:
-  - id: "stripe-api"
+  - id: "example-api"
     type: oauth2
-    tokenUrl: "https://connect.stripe.com/oauth/token"
-    clientId: "${STRIPE_CLIENT_ID}"
-    clientSecret: "${STRIPE_CLIENT_SECRET}"
-    scopes: ["read_write"]
+    tokenUrl: "https://auth.example.com/oauth/token"
+    clientId: "${OAUTH_CLIENT_ID}"
+    clientSecret: "${OAUTH_CLIENT_SECRET}"
+    scopes: ["read", "write"]
     refreshBefore: "5m"
-    kvKey: "stripe-api"
+    kvKey: "example-api"
 ```
 
 ### 4. Run
@@ -61,13 +61,24 @@ providers:
 
 ### 5. Use Tokens in Rules
 
+List the bucket in `rule-router`'s own config, or the lookup finds nothing:
+
 ```yaml
-# In rule-router rules (gateway or router feature)
+kv:
+  enabled: true
+  buckets:
+    - "tokens"
+```
+
+```yaml
+# In a gateway rule (NATS trigger, HTTP action)
 action:
   http:
-    url: "https://api.stripe.com/v1/charges"
+    url: "https://api.example.com/v1/orders"
+    method: POST
+    passthrough: true
     headers:
-      Authorization: "Bearer {@kv.tokens.stripe-api}"
+      Authorization: "Bearer {@kv.tokens.example-api}"
 ```
 
 ## Provider Types
@@ -115,7 +126,7 @@ providers:
       }
     tokenPath: "token"
     refreshEvery: "30m"
-    kvKey: "pocketbase-admin"
+    kvKey: "pocketbase"
 ```
 
 **Fields:**
@@ -132,8 +143,8 @@ providers:
 Use `${VAR_NAME}` syntax in configuration for secure credential management:
 
 ```yaml
-clientId: "${STRIPE_CLIENT_ID}"
-clientSecret: "${STRIPE_CLIENT_SECRET}"
+clientId: "${OAUTH_CLIENT_ID}"
+clientSecret: "${OAUTH_CLIENT_SECRET}"
 body: |
   {
     "username": "${API_USER}",
@@ -205,13 +216,8 @@ Keys that appear in the config file can be overridden with `AUTH_MGR_`-prefixed 
 Tokens are stored in NATS KV using the `kvKey` from provider configuration. The value is the bare token string (the OAuth2 access token, or the value at `tokenPath`), not a JSON document. Access them in rules using:
 
 ```yaml
-# Direct token access
 headers:
-  Authorization: "Bearer {@kv.tokens.stripe-api}"
-
-# With nested JSON path (if token is JSON)
-headers:
-  Authorization: "Bearer {@kv.tokens.my-api:access_token}"
+  Authorization: "Bearer {@kv.tokens.example-api}"
 ```
 
 ## Monitoring
@@ -291,38 +297,46 @@ The credential needs to subscribe to `$SRV.>` and publish replies to the request
 
 ## Examples
 
-### Example 1: Stripe API
+### Example 1: OAuth2 API
 
 ```bash
-export STRIPE_CLIENT_ID="ca_xxx"
-export STRIPE_CLIENT_SECRET="sk_test_xxx"
-
-# config.yaml
-providers:
-  - id: "stripe"
-    type: oauth2
-    tokenUrl: "https://connect.stripe.com/oauth/token"
-    clientId: "${STRIPE_CLIENT_ID}"
-    clientSecret: "${STRIPE_CLIENT_SECRET}"
-    scopes: ["read_write"]
-    refreshBefore: "5m"
-    kvKey: "stripe-api"
-
-# In a gateway rule:
-action:
-  http:
-    url: "https://api.stripe.com/v1/charges"
-    headers:
-      Authorization: "Bearer {@kv.tokens.stripe-api}"
+export OAUTH_CLIENT_ID="my-client"
+export OAUTH_CLIENT_SECRET="my-secret"
 ```
 
-### Example 2: Pocketbase Admin
+```yaml
+# config/auth-manager.yaml
+providers:
+  - id: "example-api"
+    type: oauth2
+    tokenUrl: "https://auth.example.com/oauth/token"
+    clientId: "${OAUTH_CLIENT_ID}"
+    clientSecret: "${OAUTH_CLIENT_SECRET}"
+    scopes: ["read", "write"]
+    refreshBefore: "5m"
+    kvKey: "example-api"
+```
+
+```yaml
+# In a gateway rule
+action:
+  http:
+    url: "https://api.example.com/v1/orders"
+    method: POST
+    passthrough: true
+    headers:
+      Authorization: "Bearer {@kv.tokens.example-api}"
+```
+
+### Example 2: PocketBase
 
 ```bash
-export PB_EMAIL="admin@example.com"
+export PB_EMAIL="service@example.com"
 export PB_PASSWORD="secretpassword"
+```
 
-# config.yaml
+```yaml
+# config/auth-manager.yaml
 providers:
   - id: "pocketbase"
     type: custom-http
@@ -337,14 +351,18 @@ providers:
       }
     tokenPath: "token"
     refreshEvery: "30m"
-    kvKey: "pocketbase-admin"
+    kvKey: "pocketbase"
+```
 
-# In a router rule:
+```yaml
+# In a gateway rule. PocketBase takes the bare token, without "Bearer".
 action:
-  nats:
-    subject: "webhooks.pocketbase"
+  http:
+    url: "https://pb.example.com/api/collections/events/records"
+    method: POST
+    passthrough: true
     headers:
-      X-Admin-Token: "{@kv.tokens.pocketbase-admin}"
+      Authorization: "{@kv.tokens.pocketbase}"
 ```
 
 ## Security Considerations

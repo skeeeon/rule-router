@@ -34,15 +34,15 @@ metrics:
   address: ":2113"
 
 providers:
-  # OAuth2 Client Credentials Example (Stripe)
-  - id: "stripe-api"
+  # OAuth2 Client Credentials Example (any provider that supports the grant)
+  - id: "example-api"
     type: oauth2
-    tokenUrl: "https://connect.stripe.com/oauth/token"
-    clientId: "${STRIPE_CLIENT_ID}"
-    clientSecret: "${STRIPE_CLIENT_SECRET}"
-    scopes: ["read_write"]
+    tokenUrl: "https://auth.example.com/oauth/token"
+    clientId: "${OAUTH_CLIENT_ID}"
+    clientSecret: "${OAUTH_CLIENT_SECRET}"
+    scopes: ["read", "write"]
     refreshBefore: "5m"  # Refresh 5 minutes before expiry
-    kvKey: "stripe-api"  # Stored at tokens.stripe-api
+    kvKey: "example-api"  # Stored at tokens.example-api
 
   # Custom HTTP Example (Pocketbase)
   - id: "pocketbase"
@@ -58,7 +58,7 @@ providers:
       }
     tokenPath: "token"     # JSON path to extract token from response
     refreshEvery: "30m"    # Re-authenticate every 30 minutes
-    kvKey: "pocketbase-admin"
+    kvKey: "pocketbase"
 
   # Another Custom HTTP Example (Generic API)
   - id: "custom-service"

@@ -53,7 +53,7 @@ Most KV bucket settings (history, TTL, max bytes, replicas, storage tier) are mu
 
 This works with all features:
 *   **Router**: NATS trigger rules are loaded from KV, consumers created dynamically.
-*   **Gateway**: Both inbound (HTTP trigger) and outbound (NATS trigger + HTTP action) rules are loaded from KV. Inbound HTTP paths are handled via a catch-all handler that performs a fast path-existence check — unknown paths return `404` without body read or queue impact, matching file-mode behavior. See [02 Gateway — Path matching](./02-gateway.md#path-matching) for the mode comparison.
+*   **Gateway**: Both inbound (HTTP trigger) and outbound (NATS trigger + HTTP action) rules are loaded from KV. Inbound HTTP paths are handled via a catch-all handler that performs a fast path-existence check — unknown paths return `404` without body read or queue impact, matching file-mode behavior. See [02 Gateway — Path matching](./02-gateway.md#path-matching).
 *   **Scheduler**: Schedule-triggered rules are loaded from KV. Cron jobs are rebuilt automatically when rules change — no restart or SIGHUP needed.
 
 -----
@@ -137,15 +137,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-
-      - name: Build rule-cli
-        run: go build -o rule-cli ./cmd/rule-cli
+      - name: Install rule-cli
+        run: gh release download --repo skeeeon/rule-router --pattern '*_linux_amd64.tar.gz' --output - | tar -xz rule-cli
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Lint Rules
-        run: ./rule-cli lint --rules .
+        run: |
+          ./rule-cli lint --rules sensors
+          ./rule-cli lint --rules alerts
+          ./rule-cli lint --rules webhooks
 
       - name: Test Rules
         run: ./rule-cli test --rules .
@@ -156,6 +157,8 @@ jobs:
           ./rule-cli kv push alerts/   --url ${{ secrets.NATS_URL }} --creds ${{ secrets.NATS_CREDS }}
           ./rule-cli kv push webhooks/ --url ${{ secrets.NATS_URL }} --creds ${{ secrets.NATS_CREDS }}
 ```
+
+`gh release download` takes the latest release; name a tag, as in `gh release download v0.27.0`, to pin it. Lint the rule directories rather than `.`, because `lint` reads every YAML file below the path it is given, including this workflow.
 
 -----
 

@@ -110,8 +110,8 @@ services:
     # names them. Edit the providers in config/auth-manager.yaml to your own.
     environment:
       AUTH_MGR_NATS_URLS: "${NATS_URLS:-nats://nats:4222}"
-      STRIPE_CLIENT_ID: "${STRIPE_CLIENT_ID:-}"
-      STRIPE_CLIENT_SECRET: "${STRIPE_CLIENT_SECRET:-}"
+      OAUTH_CLIENT_ID: "${OAUTH_CLIENT_ID:-}"
+      OAUTH_CLIENT_SECRET: "${OAUTH_CLIENT_SECRET:-}"
       PB_EMAIL: "${PB_EMAIL:-}"
       PB_PASSWORD: "${PB_PASSWORD:-}"
       SERVICE_USER: "${SERVICE_USER:-}"
