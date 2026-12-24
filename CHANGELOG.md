@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-24
+
 ### Breaking changes
 - **A JSON payload that does not render as valid JSON is no longer published.** `"card": {card_value}` with no `card_value` used to publish `"card": ,`. The action now fails with a log line that names the rule. Quote any variable the sender may leave out: `"card": "{card_value}"`. A text field that itself holds JSON, inserted without quotes, fails too; objects and arrays in the message still work.
 - **A value in an action's subject must be a single token.** If it contains a dot, `*`, `>` or a space, the action fails. `{@subject}` still keeps its dots, but a value from KV may not contain any either. Check rules that put free text or names in a subject. The GitHub examples did this with the repository name, which can contain dots; they now publish to `github.push` and `github.pr.opened`, and the name is in the payload.
@@ -422,6 +424,7 @@
 - Signature verification
 - Rule-cli utility
 
+[0.28.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.28.0
 [0.27.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.27.0
 [0.26.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.26.0
 [0.25.1]: https://github.com/skeeeon/rule-router/releases/tag/v0.25.1
