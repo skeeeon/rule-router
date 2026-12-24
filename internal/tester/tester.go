@@ -67,8 +67,11 @@ func (t *Tester) Lint(rulesDir string) error {
 		if ext != ".yaml" && ext != ".yml" {
 			return nil
 		}
-		// LoadFromFile now performs all necessary validation including new syntax
-		if _, err := loader.LoadFromFile(path); err != nil {
+		_, err = loader.LoadFromFile(path)
+		if err == nil {
+			err = checkStrictFile(path)
+		}
+		if err != nil {
 			fmt.Printf("✖ FAIL: %s\n  Error: %v\n", path, err)
 			failed = true
 		} else {
@@ -85,6 +88,15 @@ func (t *Tester) Lint(rulesDir string) error {
 	}
 	fmt.Println("\nLinting complete. All files are valid.")
 	return nil
+}
+
+// checkStrictFile runs the checks the loader leaves out; see rule.CheckStrict.
+func checkStrictFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return rule.CheckStrict(data)
 }
 
 // Scaffold runs the scaffold mode, generating a test directory for a rule file.
@@ -194,7 +206,9 @@ func (t *Tester) scaffoldSingleRule(testDir string, r *rule.Rule) error {
 	fmt.Println()
 
 	// Generate examples based on detected features
-	if features.UsesForEach {
+	if r.Trigger.Schedule != nil {
+		generateScheduleExample(testDir)
+	} else if features.UsesForEach {
 		t.generateForEachExamples(testDir, features.ForEachField, r, features)
 	} else if features.HasVariableComparisons || features.HasKVLookups {
 		t.generateVariableComparisonExamples(testDir, r, features)
@@ -212,8 +226,12 @@ func (t *Tester) scaffoldSingleRule(testDir string, r *rule.Rule) error {
 	fmt.Printf("✓ Scaffolded test directory at: %s\n\n", testDir)
 	fmt.Println("Generated files:")
 	fmt.Println("  ├── _test_config.json        (mock trigger, time, headers, query)")
-	fmt.Println("  ├── match_1.json             (example matching input)")
-	fmt.Println("  ├── not_match_1.json         (example non-matching input)")
+	if r.Trigger.Schedule != nil {
+		fmt.Println("  ├── match_1.json             (empty: a schedule has no message)")
+	} else {
+		fmt.Println("  ├── match_1.json             (example matching input)")
+		fmt.Println("  ├── not_match_1.json         (example non-matching input)")
+	}
 	if features.UsesForEach {
 		fmt.Println("  ├── not_match_2_empty_array.json  (empty array edge case)")
 	}
@@ -400,6 +418,23 @@ func hasVariableComparisonsRecursive(conds *rule.Conditions) bool {
 	}
 
 	return false
+}
+
+// generateScheduleExample writes the one test case a schedule rule can have per
+// directory. The rule reads no message, so the file is a name for the expected
+// result; mockTime and mock_kv_data.json are what decide it.
+func generateScheduleExample(testDir string) {
+	writeOrWarn(filepath.Join(testDir, "match_1.json"), []byte("{}\n"))
+	writeOrWarn(filepath.Join(testDir, "README.md"), []byte(`# Test Suite
+
+This rule runs on a schedule, so it has no input message.
+
+- **match_1.json**: fires the rule once and expects it to match. Its content is
+  not read. Rename it to not_match_1.json if the rule should not match.
+- **_test_config.json**: set "mockTime" to the moment to test. Conditions on
+  {@time...}, {@day...} and {@date...} read it.
+- **match_1_output.json** (optional): the expected action.
+`))
 }
 
 // generateBasicExamples creates simple test examples
@@ -872,17 +907,7 @@ func (t *Tester) generateMockKVData(testDir string, buckets []string) {
 
 	kvBytes, _ := json.MarshalIndent(mockKV, "", "  ")
 
-	// Add helpful comment at top
-	comment := `{
-  "_comment": "Mock KV data for testing. Structure: bucket -> key -> value",
-  "_instructions": "Update this file to match your KV references in the rule",
-`
-
-	// Insert comment after opening brace
-	kvStr := string(kvBytes)
-	kvStr = "{" + comment[1:] + kvStr[1:]
-
-	writeOrWarn(filepath.Join(testDir, "mock_kv_data.json"), []byte(kvStr))
+	writeOrWarn(filepath.Join(testDir, "mock_kv_data.json"), kvBytes)
 }
 
 // printScaffoldTips prints helpful tips based on detected features
@@ -936,15 +961,32 @@ func (t *Tester) printScaffoldTips(features RuleFeatures) {
 	fmt.Println("   • ForEach fields use {braces}: forEach: \"{items}\"")
 }
 
-// QuickCheck runs the quick check mode for interactive testing.
-// ruleIndex selects which rule in a multi-rule file (-1 = auto, works for single-rule files).
-func (t *Tester) QuickCheck(rulePath, messagePath, subjectOverride, kvMockPath string, ruleIndex int, headers map[string]string, query rule.QueryParams) error {
-	rules, err := loadSingleRuleFile(rulePath)
-	if err != nil || len(rules) == 0 {
-		return fmt.Errorf("could not load or parse rule file %s: %w", rulePath, err)
+// CheckOptions describes the one event `rule-cli check` evaluates a rule against.
+type CheckOptions struct {
+	RulePath    string
+	RuleIndex   int    // which rule in a multi-rule file; -1 = the only one
+	MessagePath string // optional: an HTTP request may have no body, and a schedule never does
+	Subject     string // overrides the trigger's subject, for a trigger with wildcards
+	Path        string // overrides the trigger's path, likewise
+	Method      string // overrides the trigger's method
+	Time        string // RFC3339; the real clock when empty
+	KVMockPath  string
+	Headers     map[string]string
+	Query       rule.QueryParams
+}
+
+// QuickCheck evaluates one rule against one event and prints what it would do.
+func (t *Tester) QuickCheck(opts CheckOptions) error {
+	rules, err := loadSingleRuleFile(opts.RulePath)
+	if err != nil {
+		return fmt.Errorf("could not load or parse rule file %s: %w", opts.RulePath, err)
+	}
+	if len(rules) == 0 {
+		return fmt.Errorf("no rules in %s", opts.RulePath)
 	}
 
 	// Resolve which rule to use
+	ruleIndex := opts.RuleIndex
 	if ruleIndex == -1 {
 		if len(rules) > 1 {
 			fmt.Printf("File contains %d rules. Use --rule-index (-n) to select one:\n\n", len(rules))
@@ -967,44 +1009,53 @@ func (t *Tester) QuickCheck(rulePath, messagePath, subjectOverride, kvMockPath s
 	// Setup test config based on the actual rule trigger. Headers come from
 	// --header so a quick check can exercise header-driven behavior, including
 	// the Content-Type that selects the payload decoder.
+	headers := opts.Headers
 	if headers == nil {
 		headers = make(map[string]string)
 	}
-	testConfig := &Config{Headers: headers, Query: query}
-	if r.Trigger.NATS != nil {
+	testConfig := &Config{Headers: headers, Query: opts.Query, MockTime: opts.Time}
+	switch {
+	case r.Trigger.NATS != nil:
 		testConfig.MockTrigger.NATS = r.Trigger.NATS
-		if subjectOverride != "" {
-			testConfig.MockTrigger.NATS.Subject = subjectOverride
+		if opts.Subject != "" {
+			testConfig.MockTrigger.NATS.Subject = opts.Subject
 		}
 		fmt.Printf("▶ Running Quick Check (NATS) on subject: %s\n\n", testConfig.MockTrigger.NATS.Subject)
-	} else if r.Trigger.HTTP != nil {
+	case r.Trigger.HTTP != nil:
 		testConfig.MockTrigger.HTTP = r.Trigger.HTTP
+		if opts.Path != "" {
+			testConfig.MockTrigger.HTTP.Path = opts.Path
+		}
+		if opts.Method != "" {
+			testConfig.MockTrigger.HTTP.Method = strings.ToUpper(opts.Method)
+		}
 		fmt.Printf("▶ Running Quick Check (HTTP) on path: %s, method: %s\n\n", testConfig.MockTrigger.HTTP.Path, testConfig.MockTrigger.HTTP.Method)
-	} else {
+	case r.Trigger.Schedule != nil:
+		fmt.Printf("▶ Running Quick Check (Schedule) as if %q had just fired\n\n", r.Trigger.Schedule.Cron)
+	default:
 		return errors.New("rule has no valid trigger")
 	}
 
-	kvData := loadMockKV(kvMockPath)
-	processor, err := setupTestProcessor(rulePath, ruleIndex, kvData, testConfig, t.Verbose)
+	kvData := loadMockKV(opts.KVMockPath)
+	processor, err := setupTestProcessor(opts.RulePath, ruleIndex, kvData, testConfig, t.Verbose)
 	if err != nil {
 		return err
 	}
 
-	msgBytes, err := os.ReadFile(messagePath)
-	if err != nil {
-		return fmt.Errorf("failed to read message file %s: %w", messagePath, err)
+	var msgBytes []byte
+	if opts.MessagePath != "" {
+		msgBytes, err = os.ReadFile(opts.MessagePath)
+		if err != nil {
+			return fmt.Errorf("failed to read message file %s: %w", opts.MessagePath, err)
+		}
+	} else if r.Trigger.NATS != nil {
+		return errors.New("a NATS-triggered rule needs a message: pass --message <file>")
 	}
 
 	start := time.Now()
-	// Dispatch to the correct processor method based on trigger type. The
-	// tester reports every evaluated action, so it uses Outcome.All() —
+	outcome, err := fire(processor, testConfig, msgBytes)
+	// The tester reports every evaluated action, so it uses Outcome.All() —
 	// trailing-throttled ones are shown tagged rather than actually held.
-	var outcome rule.Outcome
-	if testConfig.MockTrigger.NATS != nil {
-		outcome, err = processor.ProcessNATS(testConfig.MockTrigger.NATS.Subject, msgBytes, testConfig.Headers)
-	} else {
-		outcome, err = processor.ProcessHTTP(testConfig.MockTrigger.HTTP.Path, testConfig.MockTrigger.HTTP.Method, msgBytes, testConfig.Headers, testConfig.Query)
-	}
 	actions := outcome.All()
 	duration := time.Since(start)
 
@@ -1073,6 +1124,34 @@ func (t *Tester) QuickCheck(rulePath, messagePath, subjectOverride, kvMockPath s
 		return fmt.Errorf("the rule matched, but its action failed: %w", errors.Join(outcome.Errors...))
 	}
 	return nil
+}
+
+// fire sends one mock event through the processor. With no NATS or HTTP trigger
+// in the config, the rules under test are schedule rules: each is fired once, as
+// its cron would, with the time taken from mockTime and no message.
+func fire(processor *rule.Processor, cfg *Config, msg []byte) (rule.Outcome, error) {
+	switch {
+	case cfg.MockTrigger.NATS != nil:
+		return processor.ProcessNATS(cfg.MockTrigger.NATS.Subject, msg, cfg.Headers)
+	case cfg.MockTrigger.HTTP != nil:
+		return processor.ProcessHTTP(cfg.MockTrigger.HTTP.Path, cfg.MockTrigger.HTTP.Method, msg, cfg.Headers, cfg.Query)
+	}
+
+	schedules := processor.ScheduleRules()
+	if len(schedules) == 0 {
+		return rule.Outcome{}, errors.New("no mock trigger specified in test config")
+	}
+	var all rule.Outcome
+	for _, r := range schedules {
+		one, err := processor.ProcessSchedule(r)
+		if err != nil {
+			return all, err
+		}
+		all.Immediate = append(all.Immediate, one.Immediate...)
+		all.Deferred = append(all.Deferred, one.Deferred...)
+		all.Errors = append(all.Errors, one.Errors...)
+	}
+	return all, nil
 }
 
 // RunBatchTest executes all test suites found in a directory.
@@ -1227,19 +1306,9 @@ func (t *Tester) runSingleTestCase(processor *rule.Processor, messagePath string
 		return result
 	}
 
-	// Dispatch to the correct processor method based on the mock trigger type.
+	outcome, err := fire(processor, testConfig, msgBytes)
 	// Expected-output assertions cover every evaluated action, so this uses
 	// Outcome.All(): a trailing-throttled action still counts as produced.
-	var outcome rule.Outcome
-	if testConfig.MockTrigger.NATS != nil {
-		outcome, err = processor.ProcessNATS(testConfig.MockTrigger.NATS.Subject, msgBytes, testConfig.Headers)
-	} else if testConfig.MockTrigger.HTTP != nil {
-		outcome, err = processor.ProcessHTTP(testConfig.MockTrigger.HTTP.Path, testConfig.MockTrigger.HTTP.Method, msgBytes, testConfig.Headers, testConfig.Query)
-	} else {
-		result.Error = "no mock trigger specified in test config"
-		result.DurationMs = time.Since(start).Milliseconds()
-		return result
-	}
 	actions := outcome.All()
 	result.DurationMs = time.Since(start).Milliseconds()
 

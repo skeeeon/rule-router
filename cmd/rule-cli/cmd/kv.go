@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 var kvCmd = &cobra.Command{
 	Use:   "kv",
 	Short: "Manage rules stored in NATS KV",
-	Long:  `Commands for pushing, listing, and managing rules in a NATS KV bucket.`,
+	Long:  `Commands for pushing rules to a NATS KV bucket and pulling them back.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		cmd.Help()
 	},
@@ -44,13 +45,105 @@ When given a directory, pushes all *.yaml and *.yml files in that directory
 	RunE: runKVPush,
 }
 
+var kvPullCmd = &cobra.Command{
+	Use:   "pull <dir>",
+	Short: "Save the rules in a NATS KV bucket as files",
+	Long: `Writes every key in the bucket to <dir>/<key>.yaml, exactly as stored, so that
+pushing the directory back restores the same keys. Files that already exist are
+left alone, and the command stops before writing anything, unless --force is set.`,
+	Args: cobra.ExactArgs(1),
+	RunE: runKVPull,
+}
+
 func init() {
-	kvPushCmd.Flags().StringP("url", "s", "nats://localhost:4222", "NATS server URL")
-	kvPushCmd.Flags().String("creds", "", "NATS credentials file")
-	kvPushCmd.Flags().StringP("bucket", "b", "rules", "KV bucket name")
+	for _, c := range []*cobra.Command{kvPushCmd, kvPullCmd} {
+		c.Flags().StringP("url", "s", "nats://localhost:4222", "NATS server URL")
+		c.Flags().String("creds", "", "NATS credentials file")
+		c.Flags().StringP("bucket", "b", "rules", "KV bucket name")
+	}
+	kvPullCmd.Flags().Bool("force", false, "Overwrite files that already exist")
 	kvPushCmd.Flags().Bool("dry-run", false, "Show what would be pushed without writing")
 
-	kvCmd.AddCommand(kvPushCmd)
+	kvCmd.AddCommand(kvPushCmd, kvPullCmd)
+}
+
+// connectJetStream dials NATS. The caller closes the connection.
+func connectJetStream(natsURL, credsFile string) (*nats.Conn, jetstream.JetStream, error) {
+	var opts []nats.Option
+	if credsFile != "" {
+		opts = append(opts, nats.UserCredentials(credsFile))
+	}
+	nc, err := nats.Connect(natsURL, opts...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to connect to NATS at %s: %w", natsURL, err)
+	}
+	js, err := jetstream.New(nc)
+	if err != nil {
+		nc.Close()
+		return nil, nil, fmt.Errorf("failed to create JetStream interface: %w", err)
+	}
+	return nc, js, nil
+}
+
+func runKVPull(cmd *cobra.Command, args []string) error {
+	cmd.SilenceUsage = true
+	dir := args[0]
+	natsURL, _ := cmd.Flags().GetString("url")
+	credsFile, _ := cmd.Flags().GetString("creds")
+	bucket, _ := cmd.Flags().GetString("bucket")
+	force, _ := cmd.Flags().GetBool("force")
+
+	nc, js, err := connectJetStream(natsURL, credsFile)
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	store, err := js.KeyValue(ctx, bucket)
+	if err != nil {
+		return fmt.Errorf("failed to open KV bucket %q: %w", bucket, err)
+	}
+	keys, err := store.Keys(ctx)
+	if errors.Is(err, jetstream.ErrNoKeysFound) {
+		fmt.Printf("KV bucket %q has no rules\n", bucket)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to list keys in %q: %w", bucket, err)
+	}
+
+	// Read and check everything first, so a refusal leaves no partial result.
+	files := make(map[string][]byte, len(keys))
+	for _, key := range keys {
+		// A key may contain "/", which would name a path outside dir.
+		if strings.Contains(key, "/") {
+			return fmt.Errorf("key %q contains \"/\" and cannot be saved as a file", key)
+		}
+		entry, err := store.Get(ctx, key)
+		if err != nil {
+			return fmt.Errorf("failed to read key %q: %w", key, err)
+		}
+		path := filepath.Join(dir, key+".yaml")
+		if _, err := os.Stat(path); err == nil && !force {
+			return fmt.Errorf("%s already exists; use --force to overwrite", path)
+		}
+		files[path] = entry.Value()
+	}
+
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	for path, data := range files {
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			return err
+		}
+		fmt.Printf("  %s\n", path)
+	}
+	fmt.Printf("\nPulled %d file(s) from KV bucket %q\n", len(files), bucket)
+	return nil
 }
 
 func runKVPush(cmd *cobra.Command, args []string) error {
@@ -97,6 +190,9 @@ func runKVPush(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("validation failed for %s: %w", file, err)
 		}
+		if err := rule.CheckStrict(data); err != nil {
+			return fmt.Errorf("validation failed for %s: %w", file, err)
+		}
 
 		pushList = append(pushList, fileToPush{path: file, key: key, data: data})
 	}
@@ -110,22 +206,11 @@ func runKVPush(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Connect to NATS
-	var natsOpts []nats.Option
-	if credsFile != "" {
-		natsOpts = append(natsOpts, nats.UserCredentials(credsFile))
-	}
-
-	nc, err := nats.Connect(natsURL, natsOpts...)
+	nc, js, err := connectJetStream(natsURL, credsFile)
 	if err != nil {
-		return fmt.Errorf("failed to connect to NATS at %s: %w", natsURL, err)
+		return err
 	}
 	defer nc.Close()
-
-	js, err := jetstream.New(nc)
-	if err != nil {
-		return fmt.Errorf("failed to create JetStream interface: %w", err)
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

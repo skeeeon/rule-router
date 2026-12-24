@@ -135,6 +135,9 @@ func (rb *RuleBuilder) getTrigger() (*rule.Trigger, error) {
 				}
 			}
 		}
+		if nt.Throttle, err = rb.getThrottle("Throttle this trigger (skip extra messages before the rule is evaluated)?", false); err != nil {
+			return nil, err
+		}
 		trigger.NATS = nt
 	case 1: // HTTP
 		path, err := rb.prompter.Ask("Enter HTTP Trigger Path (e.g., '/webhooks/github'):")
@@ -150,6 +153,9 @@ func (rb *RuleBuilder) getTrigger() (*rule.Trigger, error) {
 			return nil, err
 		} else if hmac != nil {
 			ht.HMAC = hmac
+		}
+		if ht.Throttle, err = rb.getThrottle("Throttle this trigger (skip extra requests before the rule is evaluated)?", false); err != nil {
+			return nil, err
 		}
 		trigger.HTTP = ht
 	case 2: // Schedule
@@ -303,6 +309,13 @@ func (rb *RuleBuilder) getConditionsRecursive(indent string) (*rule.Conditions, 
 			// Handle all other (non-array) operators
 			if operator != "exists" && operator != "not_exists" {
 				// Get value with variable comparison support
+				if operator == "in" || operator == "not_in" || operator == "recent" {
+					if item.Value, err = rb.getTypedValue(indent+"  - ", operator); err != nil {
+						return nil, err
+					}
+					conds.Items = append(conds.Items, item)
+					continue
+				}
 				valueStr, valueType, err := rb.getConditionValue(indent+"  - ", field)
 				if err != nil {
 					return nil, err
@@ -352,6 +365,55 @@ func (rb *RuleBuilder) getConditionsRecursive(indent string) (*rule.Conditions, 
 	return conds, nil
 }
 
+// getTypedValue prompts for the value of an operator that accepts one kind only:
+// a list for in/not_in, a duration for recent. Anything else would load and then
+// never match.
+func (rb *RuleBuilder) getTypedValue(indent, operator string) (any, error) {
+	prompt := indent + "Values, separated by commas (e.g., active, idle, 3):"
+	if operator == "recent" {
+		prompt = indent + "How recent, with a unit (e.g., 30s, 5m, 1h):"
+	}
+	for {
+		answer, err := rb.prompter.Ask(prompt)
+		if err != nil {
+			return nil, err
+		}
+		answer = strings.TrimSpace(answer)
+		if isTemplateVariable(answer) && !strings.Contains(answer, ",") {
+			return answer, nil
+		}
+		if operator == "recent" {
+			if _, err := time.ParseDuration(answer); err == nil {
+				return answer, nil
+			}
+			fmt.Println("    Not a duration. Use a number and a unit, such as 30s or 5m.")
+			continue
+		}
+		var list []any
+		for _, part := range strings.Split(answer, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				list = append(list, parseLiteral(part))
+			}
+		}
+		if len(list) > 0 {
+			return list, nil
+		}
+		fmt.Println("    Enter at least one value.")
+	}
+}
+
+// parseLiteral reads an unquoted number or boolean as one; everything else is
+// text. Quotes force text, so "007" stays a string.
+func parseLiteral(s string) any {
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return f
+	}
+	if s == "true" || s == "false" {
+		return s == "true"
+	}
+	return strings.Trim(s, "\"")
+}
+
 // getConditionField prompts for a condition field with validation and auto-fix
 func (rb *RuleBuilder) getConditionField(indent string) (string, error) {
 	prompt := indent + "Field (use {braces}, e.g., {temperature} or {@time.hour}):"
@@ -373,12 +435,11 @@ func (rb *RuleBuilder) getConditionField(indent string) (string, error) {
 
 			// Offer auto-fix
 			suggested := fmt.Sprintf("{%s}", strings.TrimSpace(field))
-			fmt.Printf("    Did you mean: %s? (Y/n): ", suggested)
-			var response string
-			fmt.Scanln(&response)
-			response = strings.ToLower(strings.TrimSpace(response))
-
-			if response == "" || response == "y" || response == "yes" {
+			answer, err := rb.prompter.AskWithDefault(fmt.Sprintf("    Did you mean %s?", suggested), "y")
+			if err != nil {
+				return "", err
+			}
+			if answer = strings.ToLower(answer); answer == "y" || answer == "yes" {
 				fmt.Printf("%s    ✓ Using: %s%s\n", ColorGreen, suggested, ColorReset)
 				return suggested, nil
 			}
@@ -501,145 +562,217 @@ func (rb *RuleBuilder) getRespondAction() (*rule.RespondAction, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid status code: %s", statusStr)
 	}
-	payload := `{
-  "message": "Rule matched and processed.",
-  "id": "{@uuid7()}",
-  "processed_at": "{@timestamp()}"
-}`
-	return &rule.RespondAction{StatusCode: status, Payload: payload}, nil
+	action := &rule.RespondAction{StatusCode: status}
+	body, err := rb.getBody(`{"status": "ok", "id": "{@uuid7()}"}`)
+	if err != nil {
+		return nil, err
+	}
+	action.Payload, action.Passthrough, action.Merge, action.Headers = body.payload, body.passthrough, body.merge, body.headers
+	return action, nil
 }
 
 func (rb *RuleBuilder) getNATSAction() (*rule.NATSAction, error) {
-	cardinality, err := rb.prompter.Select("Select Action Cardinality:", []string{"Single Action", "ForEach (Batch) Action"})
+	forEach, filter, err := rb.getForEach()
 	if err != nil {
 		return nil, err
 	}
-	if cardinality == 0 { // Single
-		subject, err := rb.prompter.Ask("Enter NATS Action Subject (e.g., 'alerts.high_temp.{device_id}'):")
-		if err != nil {
+	action := &rule.NATSAction{ForEach: forEach, Filter: filter}
+
+	if action.Subject, err = rb.prompter.Ask("Enter NATS Action Subject (e.g., 'alerts.high_temp.{device_id}'):"); err != nil {
+		return nil, err
+	}
+	if action.Mode, err = rb.prompter.AskWithDefault("Enter publish mode override ('jetstream' or 'core', press Enter to inherit global config):", ""); err != nil {
+		return nil, err
+	}
+	if action.Request, err = rb.prompter.Confirm("Make this a request and return the reply as the HTTP response (HTTP trigger / bridge only)?"); err != nil {
+		return nil, err
+	}
+	if action.Request {
+		if action.Timeout, err = rb.prompter.AskWithDefault("Enter request timeout (e.g., '3s', press Enter for default 5s):", ""); err != nil {
 			return nil, err
 		}
-		payload := `{
-  "message": "Rule matched and processed.",
-  "device_id": "{device_id}",
-  "processed_at": "{@timestamp()}"
-}`
-		action := &rule.NATSAction{Subject: subject, Payload: payload}
-		req, err := rb.prompter.Confirm("Make this a request and return the reply as the HTTP response (HTTP trigger / bridge only)?")
-		if err != nil {
-			return nil, err
-		}
-		if req {
-			action.Request = true
-			if action.Timeout, err = rb.prompter.AskWithDefault("Enter request timeout (e.g., '3s', press Enter for default 5s):", ""); err != nil {
-				return nil, err
-			}
-		}
-		if action.Mode, err = rb.prompter.AskWithDefault("Enter publish mode override ('jetstream' or 'core', press Enter to inherit global config):", ""); err != nil {
-			return nil, err
-		}
-		return action, nil
 	}
 
-	// ForEach
-	forEachField, err := rb.getForEachField()
+	body, err := rb.getBody(defaultPayload(forEach))
 	if err != nil {
 		return nil, err
 	}
+	action.Payload, action.Passthrough, action.Merge, action.Headers = body.payload, body.passthrough, body.merge, body.headers
 
-	subject, err := rb.prompter.Ask("Enter NATS Action Subject (can use element fields, e.g., 'alerts.{id}'):")
-	if err != nil {
-		return nil, err
-	}
-	payload := `{
-  "element_id": "{id}",
-  "batch_id": "{@msg.batch_id}",
-  "processed_at": "{@timestamp()}"
-}`
-	action := &rule.NATSAction{ForEach: forEachField, Subject: subject, Payload: payload}
-
-	addFilter, err := rb.prompter.Confirm("Add a filter to process only some elements?")
-	if err != nil {
-		return nil, err
-	}
-	if addFilter {
-		fmt.Println("\n" + ColorBlue + "Filter Conditions" + ColorReset)
-		fmt.Println("These conditions evaluate against each array element.")
-		fmt.Println("Use {field} for element fields, {@msg.field} for root message fields.")
-		fmt.Println("\n" + ColorYellow + "💡 TIP: You can use variable comparisons in filters too!" + ColorReset)
-		fmt.Println("Example: {value} > {@msg.threshold}")
-		filter, err := rb.getConditionsRecursive("    ")
-		if err != nil {
-			return nil, err
-		}
-		action.Filter = filter
-	}
-	return action, nil
+	action.Throttle, err = rb.getThrottle("Throttle this action?", !action.Request)
+	return action, err
 }
 
 func (rb *RuleBuilder) getHTTPAction() (*rule.HTTPAction, error) {
+	forEach, filter, err := rb.getForEach()
+	if err != nil {
+		return nil, err
+	}
+	action := &rule.HTTPAction{ForEach: forEach, Filter: filter}
+
+	if action.Method, err = rb.prompter.AskWithDefault("Enter HTTP Method:", "POST"); err != nil {
+		return nil, err
+	}
+	action.Method = strings.ToUpper(action.Method)
+	if action.URL, err = rb.prompter.Ask("Enter HTTP Action URL (e.g., 'https://api.example.com/alerts/{device_id}'):"); err != nil {
+		return nil, err
+	}
+
+	body, err := rb.getBody(defaultPayload(forEach))
+	if err != nil {
+		return nil, err
+	}
+	action.Payload, action.Passthrough, action.Merge, action.Headers = body.payload, body.passthrough, body.merge, body.headers
+
+	if action.Retry, err = rb.getRetry(); err != nil {
+		return nil, err
+	}
+	if action.PublishResponse, err = rb.getPublishResponse(); err != nil {
+		return nil, err
+	}
+	action.Throttle, err = rb.getThrottle("Throttle this action?", true)
+	return action, err
+}
+
+// getForEach asks whether to run the action once per array element, and for the
+// filter that selects elements. Returns "" and nil when the user declines.
+func (rb *RuleBuilder) getForEach() (string, *rule.Conditions, error) {
 	cardinality, err := rb.prompter.Select("Select Action Cardinality:", []string{"Single Action", "ForEach (Batch) Action"})
+	if err != nil || cardinality == 0 {
+		return "", nil, err
+	}
+	field, err := rb.getForEachField()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	method, err := rb.prompter.AskWithDefault("Enter HTTP Method:", "POST")
-	if err != nil {
-		return nil, err
-	}
-	payload := `{
-  "message": "Rule matched and processed.",
-  "timestamp": "{@timestamp()}"
-}`
-	retry := &rule.RetryConfig{MaxAttempts: 3, InitialDelay: "1s"}
-
-	if cardinality == 0 { // Single
-		url, err := rb.prompter.Ask("Enter HTTP Action URL (e.g., 'https://api.example.com/alerts/{device_id}'):")
-		if err != nil {
-			return nil, err
-		}
-		action := &rule.HTTPAction{URL: url, Method: method, Payload: payload, Retry: retry}
-		if pr, err := rb.getPublishResponse(); err != nil {
-			return nil, err
-		} else if pr != nil {
-			action.PublishResponse = pr
-		}
-		return action, nil
-	}
-
-	// ForEach
-	forEachField, err := rb.getForEachField()
-	if err != nil {
-		return nil, err
-	}
-
-	url, err := rb.prompter.Ask("Enter HTTP Action URL (can use element fields, e.g., 'https://api.example.com/items/{id}'):")
-	if err != nil {
-		return nil, err
-	}
-	action := &rule.HTTPAction{ForEach: forEachField, URL: url, Method: method, Payload: payload, Retry: retry}
-	if pr, err := rb.getPublishResponse(); err != nil {
-		return nil, err
-	} else if pr != nil {
-		action.PublishResponse = pr
-	}
+	fmt.Println("In this action {field} reads the array element and {@msg.field} the whole message.")
 
 	addFilter, err := rb.prompter.Confirm("Add a filter to process only some elements?")
+	if err != nil || !addFilter {
+		return field, nil, err
+	}
+	fmt.Println("\n" + ColorBlue + "Filter Conditions" + ColorReset)
+	fmt.Println("These are checked against each element. Values can be variables too: {value} gt {@msg.threshold}")
+	filter, err := rb.getConditionsRecursive("    ")
+	return field, filter, err
+}
+
+// actionBody is the part every action type shares.
+type actionBody struct {
+	payload            string
+	passthrough, merge bool
+	headers            map[string]string
+}
+
+func defaultPayload(forEach string) string {
+	if forEach != "" {
+		return `{"element_id": "{id}", "processed_at": "{@timestamp()}"}`
+	}
+	return `{"message": "Rule matched and processed.", "processed_at": "{@timestamp()}"}`
+}
+
+// getBody asks what the action sends: a template, the incoming message as it is,
+// or the message with extra fields merged in. Then any headers.
+func (rb *RuleBuilder) getBody(defaultPayload string) (actionBody, error) {
+	var body actionBody
+	kind, err := rb.prompter.Select("What should the action send?", []string{
+		"A new payload",
+		"The incoming message, unchanged (passthrough)",
+		"The incoming message with fields added or replaced (merge)",
+	})
 	if err != nil {
+		return body, err
+	}
+	body.passthrough, body.merge = kind == 1, kind == 2
+	if !body.passthrough {
+		fmt.Println("  Quote text variables: \"name\": \"{name}\". Leave a number unquoted only if the sender always includes it.")
+		if body.payload, err = rb.prompter.AskWithDefault("Payload, on one line:", defaultPayload); err != nil {
+			return body, err
+		}
+	}
+
+	addHeaders, err := rb.prompter.Confirm("Add headers?")
+	if err != nil || !addHeaders {
+		return body, err
+	}
+	body.headers = make(map[string]string)
+	for {
+		line, err := rb.prompter.Ask("  Header as 'Name: value' (press Enter to finish):")
+		if err != nil {
+			return body, err
+		}
+		if line == "" {
+			return body, nil
+		}
+		name, value, found := strings.Cut(line, ":")
+		if name = strings.TrimSpace(name); !found || name == "" {
+			fmt.Println("  Use the form 'Name: value'.")
+			continue
+		}
+		body.headers[name] = strings.TrimSpace(value)
+	}
+}
+
+// getThrottle optionally builds a throttle block. Only an action can hold a
+// message back, so the mode is not offered for a trigger.
+func (rb *RuleBuilder) getThrottle(question string, allowTrailing bool) (*rule.ThrottleConfig, error) {
+	want, err := rb.prompter.Confirm(question)
+	if err != nil || !want {
 		return nil, err
 	}
-	if addFilter {
-		fmt.Println("\n" + ColorBlue + "Filter Conditions" + ColorReset)
-		fmt.Println("These conditions evaluate against each array element.")
-		fmt.Println("Use {field} for element fields, {@msg.field} for root message fields.")
-		fmt.Println("\n" + ColorYellow + "💡 TIP: You can use variable comparisons in filters too!" + ColorReset)
-		fmt.Println("Example: {value} > {@msg.threshold}")
-		filter, err := rb.getConditionsRecursive("    ")
+	cfg := &rule.ThrottleConfig{}
+	if cfg.Window, err = rb.getDuration("  Window:", "5s"); err != nil {
+		return nil, err
+	}
+	if allowTrailing {
+		mode, err := rb.prompter.Select("  Which message goes through?", []string{
+			"The first in each window (leading)",
+			"The last, when the window closes (trailing)",
+		})
 		if err != nil {
 			return nil, err
 		}
-		action.Filter = filter
+		if mode == 1 {
+			cfg.Mode = rule.ThrottleTrailing
+		}
 	}
-	return action, nil
+	cfg.Key, err = rb.prompter.AskWithDefault("  Throttle separately for each (e.g., '{device_id}', press Enter for the subject or path):", "")
+	return cfg, err
+}
+
+// getRetry optionally builds the retry block of an HTTP action.
+func (rb *RuleBuilder) getRetry() (*rule.RetryConfig, error) {
+	answer, err := rb.prompter.AskWithDefault("How many attempts if the request fails (1 = no retry)?", "3")
+	if err != nil {
+		return nil, err
+	}
+	attempts, err := strconv.Atoi(answer)
+	if err != nil {
+		return nil, fmt.Errorf("invalid number of attempts: %s", answer)
+	}
+	if attempts <= 1 {
+		return nil, nil
+	}
+	retry := &rule.RetryConfig{MaxAttempts: attempts}
+	if retry.InitialDelay, err = rb.getDuration("  Delay before the first retry:", "1s"); err != nil {
+		return nil, err
+	}
+	retry.MaxDelay, err = rb.getDuration("  Longest delay between retries:", "30s")
+	return retry, err
+}
+
+// getDuration asks until the answer is a duration the loader accepts.
+func (rb *RuleBuilder) getDuration(question, defaultVal string) (string, error) {
+	for {
+		answer, err := rb.prompter.AskWithDefault(question, defaultVal)
+		if err != nil {
+			return "", err
+		}
+		if d, err := time.ParseDuration(answer); err == nil && d > 0 {
+			return answer, nil
+		}
+		fmt.Println("  Use a number and a unit, such as 500ms, 30s or 5m.")
+	}
 }
 
 // getPublishResponse asks whether to capture the HTTP response body and republish
@@ -684,12 +817,11 @@ func (rb *RuleBuilder) getForEachField() (string, error) {
 
 			// Offer auto-fix
 			suggested := fmt.Sprintf("{%s}", field)
-			fmt.Printf("    Did you mean: %s? (Y/n): ", suggested)
-			var response string
-			fmt.Scanln(&response)
-			response = strings.ToLower(strings.TrimSpace(response))
-
-			if response == "" || response == "y" || response == "yes" {
+			answer, err := rb.prompter.AskWithDefault(fmt.Sprintf("    Did you mean %s?", suggested), "y")
+			if err != nil {
+				return "", err
+			}
+			if answer = strings.ToLower(answer); answer == "y" || answer == "yes" {
 				fmt.Printf("%s    ✓ Using: %s%s\n", ColorGreen, suggested, ColorReset)
 				return suggested, nil
 			}

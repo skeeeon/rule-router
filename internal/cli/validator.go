@@ -14,7 +14,7 @@ const ContextHelp = `
 Available Fields (always use {braces}):
   - Payload Fields:   {temperature}, {sensor.reading.value}, {items.0.name}
   - NATS Context:     {@subject}, {@subject.0}, {@subject.count}
-  - HTTP Context:     {@path}, {@path.0}, {@method}, {@header.X-Custom}
+  - HTTP Context:     {@path}, {@path.0}, {@method}, {@header.X-Custom}, {@query.name}
   - Time Context:     {@time.hour}, {@day.name}, {@date.iso}, {@timestamp.unix}
   - KV Context:       {@kv.bucket.key}, {@kv.bucket.key:json.path}
   - Signature:        {@signature.valid}, {@signature.pubkey}
@@ -44,4 +44,7 @@ Available Operators:
   Membership:  in, not_in
   Special:     exists, not_exists, recent
   Array:       any, all, none (require nested conditions)
+
+  in and not_in take a list: active, idle, 3
+  recent takes a duration with a unit: 30s, 5m, 1h
 --------------------`

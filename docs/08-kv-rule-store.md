@@ -78,6 +78,8 @@ rule-cli kv push sensors/ --dry-run
 
 If the bucket does not exist, `kv push` creates it with JetStream defaults (independent of the server's `autoProvision` setting).
 
+To go the other way, `rule-cli kv pull rules/` saves every key as `rules/<key>.yaml`, exactly as stored.
+
 ### KV Key Derivation
 
 The KV key is the file name with its `.yaml` or `.yml` extension stripped. The key is derived relative to the directory being pushed (or, for a single file, the file's own directory), so the directory part never becomes part of the key:

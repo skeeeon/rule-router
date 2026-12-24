@@ -224,7 +224,7 @@ All system variables can be used in conditions with these operators:
 **Semantics:**
 - The condition matches when `now - field <= window`.
 - Future timestamps are tolerated within a fixed **5-second clock-skew allowance**; anything more than 5s in the future fails.
-- Invalid duration strings or unparseable timestamps cause the condition to evaluate `false` (not error).
+- Invalid duration strings or unparseable timestamps cause the condition to evaluate `false` (not error). A number without a unit, such as `300`, is not a duration; `rule-cli lint` reports it.
 
 This is most commonly used to drop stale events from queue backlogs (`recent: "1m"` to ignore anything older than a minute).
 

@@ -17,7 +17,7 @@ type Config struct {
 }
 
 // MockTrigger specifies the type and details of the event that triggers the rule.
-// Exactly one of NATS or HTTP must be non-nil.
+// Leave both out for a schedule rule, which needs only mockTime.
 type MockTrigger struct {
 	NATS *rule.NATSTrigger `json:"nats,omitempty"`
 	HTTP *rule.HTTPTrigger `json:"http,omitempty"`

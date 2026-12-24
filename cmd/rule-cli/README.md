@@ -10,15 +10,15 @@ This tool streamlines the developer workflow by providing both rapid, template-b
 
 *   **Interactive Rule Builder**: A step-by-step wizard that guides you through creating complex rules, including nested conditions, `forEach` actions, and cron schedule triggers. Supports building multiple rules into a single file.
 *   **Template-Based Scaffolding**: Quickly generate rules for common use cases like NATS-to-NATS routing, batch processing, KV enrichment, HTTP webhooks, and cron schedules.
-*   **Unified Testing**: Test NATS- and HTTP-triggered rules with a single tool. Schedule rules can be created, scaffolded, and linted, but `check` and `test` do not evaluate them — a scaffolded schedule test fails with `no mock trigger specified in test config`.
+*   **Unified Testing**: Test NATS, HTTP, and schedule rules with a single tool.
 *   **Multi-Rule File Support**: Scaffold, test, and check rules in files containing multiple rules with per-rule test directories.
 *   **Full `forEach` Support**: Intelligently scaffolds, tests, and validates rules that use `forEach` for batch processing, including multi-action output validation.
 *   **Primitive Message Support**: Test rules with strings, numbers, and arrays at the root.
-*   **Linting**: Quickly validate the YAML syntax and structure of all rule files.
+*   **Linting**: Quickly validate the YAML syntax and structure of all rule files, including misspelled keys the router would ignore.
 *   **Batch Testing**: Run a full suite of tests for your entire ruleset.
 *   **Dependency Mocking**: Isolate your tests by providing mock data for NATS KV stores, mock timestamps for time-based rules, and mock signature verification results.
 *   **CI/CD Friendly**: Multiple output formats (human-readable or JSON) for easy integration.
-*   **KV Push**: Push validated rule files to a NATS KV bucket for hot-reload deployments and GitOps workflows.
+*   **KV Push and Pull**: Push validated rule files to a NATS KV bucket for hot-reload deployments and GitOps workflows, and save a bucket's rules back to files.
 *   **Portable & Self-Contained**: A single, dependency-free binary that works on any platform.
 
 -----
@@ -100,6 +100,7 @@ Edit the generated `*.json` files with your sample message data. The filename it
 
 *   `match_*.json`: The tester will assert that the rule **must** match and generate actions.
 *   `not_match_*.json`: The tester will assert that the rule **must not** match.
+*   For a schedule rule there is no message, so the content of the file is not read. Set `mockTime` in `_test_config.json` to the moment to test, and leave `mockTrigger` empty.
 *   `match_*_output.json`: (Optional) Provide this file to validate the exact content of the generated action(s). For `forEach` rules, this file should contain a JSON array of expected actions.
 
 ### 4. Run Tests
@@ -164,7 +165,7 @@ Flags:
 
 ### `new` Command
 
-Create new rule files. The interactive wizard supports all three trigger types (NATS, HTTP, Schedule) and can build multiple rules into a single file.
+Create new rule files. The interactive wizard covers every trigger, action, and option, and can build multiple rules into a single file. It takes the payload on one line; edit the file for anything longer.
 
 ```bash
 # Start the interactive builder
@@ -206,7 +207,10 @@ rule-cli test --rules ./rules --output=json
 
 ### `lint` Command
 
-Validate the syntax of all rule files.
+Validate all rule files. `lint` is stricter than the router: it also fails on mistakes the router loads without complaint, which leave a rule behaving differently from how it reads:
+
+- a misspelled or unknown key, such as `condtions:`, which leaves the rule with no conditions
+- `recent` without a unit (`300` instead of `"5m"`), and `in` or `not_in` with a single value instead of a list; `recent` and `in` can then never match, and `not_in` always does
 
 ```bash
 # Lint all rules in the 'rules' directory
@@ -227,7 +231,7 @@ rule-cli scaffold rules/webhooks.yaml
 
 ### `check` Command
 
-Perform a quick check of a single rule against a single message. `check` handles NATS- and HTTP-triggered rules only; schedule rules are not supported by `check` or `test` (use `lint` to validate them).
+Perform a quick check of a single rule against a single message. A schedule rule has no message: leave out `--message` and it is fired once. `check` does not verify an `hmac` block or `{@signature.*}`.
 
 ```bash
 # Quick check a rule with a message file
@@ -235,6 +239,12 @@ rule-cli check --rule rules/my-rule.yaml --message test-data/message.json
 
 # Override the NATS subject for the test
 rule-cli check --rule rules/my-rule.yaml --message msg.json --subject "new.test.subject"
+
+# Give a wildcard HTTP trigger a real path, and choose the method
+rule-cli check --rule rules/webhook.yaml --message msg.json --path /webhooks/acme --method POST
+
+# Fire a schedule rule, or test a time condition, at a chosen moment
+rule-cli check --rule rules/nightly.yaml --time 2026-01-05T02:00:00Z
 
 # Provide mock KV data for the check
 rule-cli check --rule rules/kv-rule.yaml --message msg.json --kv-mock test-data/kv.json
@@ -288,7 +298,17 @@ rule-cli kv push rules/ --bucket my-rules
 
 The KV key is the file name without its extension, relative to the pushed directory (or the file's own directory): `rule-cli kv push sensors/` stores `sensors/tank.yaml` as `tank`, not `sensors.tank`. Keep file names unique across the directories you push to one bucket, or a later push overwrites an earlier one. `--dry-run` shows the `file -> key` mapping. Directory pushes are **non-recursive** — push each subdirectory separately for nested structures.
 
-All rules are validated before pushing. If any rule fails validation, the push is aborted. A missing bucket is created.
+All rules are validated before pushing, with the same checks as `lint`. If any rule fails validation, the push is aborted. A missing bucket is created.
+
+### `kv pull` Command
+
+Save the rules in a KV bucket as files, exactly as stored, so that pushing the directory back restores the same keys.
+
+```bash
+rule-cli kv pull rules/ --url nats://localhost:4222
+```
+
+It takes the same `--url`, `--creds`, and `--bucket` flags as `kv push`. If any file already exists nothing is written; `--force` overwrites.
 
 **» See the [KV Rule Store guide](../../docs/08-kv-rule-store.md) for full details on configuration, GitOps workflows, and how hot-reload works.**
 
