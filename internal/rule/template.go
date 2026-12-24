@@ -3,6 +3,7 @@ package rule
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ func NewTemplateEngine(log *logger.Logger) *TemplateEngine {
 }
 
 // Execute renders a template string using the provided context. Values go in as
-// they are: use ExecutePayload for a payload and ExecuteSubject for a subject.
+// they are: a payload, a subject and a URL each have their own method below.
 func (te *TemplateEngine) Execute(template string, context *EvaluationContext) (string, error) {
 	return te.render(template, context, func(_ string, val any) (string, error) {
 		return valueToString(val), nil
@@ -65,6 +66,28 @@ func (te *TemplateEngine) ExecuteSubject(template string, context *EvaluationCon
 		}
 		return s, nil
 	})
+}
+
+// ExecuteURL renders an action's URL. Each value is percent-encoded, so it stays
+// inside the path segment or query value it was written in. The loader keeps
+// variables out of the scheme and host (literalHost).
+func (te *TemplateEngine) ExecuteURL(template string, context *EvaluationContext) (string, error) {
+	out, err := te.render(template, context, func(_ string, val any) (string, error) {
+		// QueryEscape encodes every reserved character; only its "+" for a
+		// space is wrong in a path, and %20 is right in both.
+		return strings.ReplaceAll(url.QueryEscape(valueToString(val)), "+", "%20"), nil
+	})
+	if err != nil || out == template {
+		return out, err
+	}
+	// Encoding leaves dots alone, and a server reads these as "go up a level".
+	path, _, _ := strings.Cut(out, "?")
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return "", fmt.Errorf("rendered URL has a %q path segment: %s", segment, out)
+		}
+	}
+	return out, nil
 }
 
 // render resolves each variable, nested ones included, through

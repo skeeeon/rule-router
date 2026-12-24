@@ -6,6 +6,8 @@ import (
 	"time"
 
 	json "github.com/goccy/go-json"
+
+	"rule-router/internal/logger"
 )
 
 func TestExecutePayload(t *testing.T) {
@@ -80,6 +82,69 @@ func TestExecuteSubject(t *testing.T) {
 	}
 }
 
+func TestExecuteURL(t *testing.T) {
+	const path = "https://api.test/devices/{v}/status"
+	const query = "https://api.test/find?q={v}&limit=1"
+
+	tests := []struct {
+		name     string
+		template string
+		value    any
+		want     string // "" means the URL is refused
+	}{
+		{"plain", path, "d-1", "https://api.test/devices/d-1/status"},
+		{"number", path, 7, "https://api.test/devices/7/status"},
+		{"dots in a name", path, "v1.2", "https://api.test/devices/v1.2/status"},
+		{"space and non-ASCII", path, "a é", "https://api.test/devices/a%20%C3%A9/status"},
+		{"cannot add a segment", path, "../admin", "https://api.test/devices/..%2Fadmin/status"},
+		{"cannot start a query", path, "x?y=1#z", "https://api.test/devices/x%3Fy%3D1%23z/status"},
+		{"cannot go up a level", path, "..", ""},
+		{"nor stay on one", path, ".", ""},
+		{"nor in two parts", "https://api.test/{v}{v}/x", ".", ""},
+		{"query value", query, "a+b c", "https://api.test/find?q=a%2Bb%20c&limit=1"},
+		{"cannot add a parameter", query, "x&limit=999", "https://api.test/find?q=x%26limit%3D999&limit=1"},
+		{"dots are fine in a query", query, "..", "https://api.test/find?q=..&limit=1"},
+		{"literal URL is untouched", "https://api.test/a/../b?x=y z", nil, "https://api.test/a/../b?x=y z"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := newTemplateTestContext(map[string]any{"v": tt.value}, "a.b", time.Now())
+			got, err := newTestTemplateEngine().ExecuteURL(tt.template, ctx)
+			if (err != nil) != (tt.want == "") || got != tt.want {
+				t.Errorf("got %q, error %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoader_HTTPActionURLHost(t *testing.T) {
+	t.Setenv("TEST_API_URL", "https://api.test")
+	t.Setenv("TEST_API_HOST", "api.test")
+	for url, ok := range map[string]bool{
+		"https://api.test":            true,
+		"http://10.0.0.5:8080/x/{id}": true,
+		"https://api.test?id={id}":    true,
+		"${TEST_API_URL}/x/{id}":      true,
+		"https://${TEST_API_HOST}/x":  true,
+		"{url}":                       false,
+		"{@kv.config.api:url}/x":      false,
+		"https://{host}/x":            false,
+		"https://api.test{x}/y":       false,
+		"https://{region}.api.test/x": false,
+		"https://api.test:{port}/x":   false,
+		"https://api.test@{host}/x":   false,
+		"{scheme}://api.test/x":       false,
+		"ftp://api.test/x":            false,
+		"https:///x":                  false,
+	} {
+		yaml := "- trigger: { nats: { subject: in } }\n  action: { http: { url: '" + url + "', method: GET } }\n"
+		_, err := NewLoader(logger.NewNop(), nil).ParseAndValidateYAML([]byte(yaml), "test")
+		if (err == nil) != ok {
+			t.Errorf("%s: error %v, want ok=%v", url, err, ok)
+		}
+	}
+}
+
 // Every action that publishes, calls or replies must use the escaping and the
 // subject check, forEach and merge included.
 func TestProcess_ActionsRefuseInjectedValues(t *testing.T) {
@@ -133,6 +198,21 @@ func TestProcess_ActionsRefuseInjectedValues(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("url", func(t *testing.T) {
+		for _, forEach := range []string{"", "{items}"} {
+			r := https(HTTPAction{Payload: "x", ForEach: forEach})
+			r.Action.HTTP.URL = "https://api.test/{id}/open"
+			p := newTestProcessor()
+			if err := p.LoadRules([]Rule{r}); err != nil {
+				t.Fatal(err)
+			}
+			actions, err := actionsOf(p.ProcessNATS("in", []byte(`{"id":"a/b","items":[{"id":"a/b"}]}`), nil))
+			if err != nil || len(actions) != 1 || actions[0].HTTP.URL != "https://api.test/a%2Fb/open" {
+				t.Errorf("forEach %q: got %d actions, error %v, want the encoded URL", forEach, len(actions), err)
+			}
+		}
+	})
 
 	msg = []byte(`{"site":"a.b","items":[{"site":"a.b"}]}`)
 	response := &PublishResponseSpec{Subject: "out.{site}"}

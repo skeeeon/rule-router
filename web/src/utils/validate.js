@@ -124,8 +124,9 @@ function validateAction(action, errors) {
     const a = action.http
     if (!a.url) {
       errors.push({ path: 'action.http.url', message: 'URL is required' })
-    } else if (!a.url.includes('{') && !a.url.startsWith('http://') && !a.url.startsWith('https://')) {
-      errors.push({ path: 'action.http.url', message: 'URL must start with http:// or https://' })
+      // ${ENV} is expanded at load, so only {variables} are kept out of the host.
+    } else if (!/^(\$\{|https?:\/\/([^{}/?#\s]|\$\{\w+\})+([/?#]|$))/.test(a.url)) {
+      errors.push({ path: 'action.http.url', message: 'URL must start with http:// or https:// and a host, without {variables} in either' })
     }
     if (!a.method) {
       errors.push({ path: 'action.http.method', message: 'Method is required' })

@@ -873,14 +873,19 @@ func (l *Loader) validateNATSAction(action *NATSAction) error {
 	return nil
 }
 
+// literalHost matches a URL whose scheme and host contain no template variable,
+// so a message can never choose which server an action calls. ${ENV} references
+// are already expanded when it runs.
+var literalHost = regexp.MustCompile(`^https?://[^{}/?#\s]+([/?#]|$)`)
+
 // validateHTTPAction validates an HTTP action configuration
 func (l *Loader) validateHTTPAction(action *HTTPAction) error {
 	if action.URL == "" {
 		return errors.New("HTTP action URL cannot be empty")
 	}
 
-	if !strings.Contains(action.URL, "{") && !strings.HasPrefix(action.URL, "http://") && !strings.HasPrefix(action.URL, "https://") {
-		return fmt.Errorf("HTTP action URL must start with http:// or https://: %s", action.URL)
+	if !literalHost.MatchString(action.URL) {
+		return fmt.Errorf("HTTP action URL must start with http:// or https:// and a host, without {variables} in either: %s", action.URL)
 	}
 
 	if action.Method == "" {

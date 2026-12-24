@@ -1217,7 +1217,7 @@ func (p *Processor) processHTTPAction(action *HTTPAction, context *EvaluationCon
 		Retry:       action.Retry,
 	}
 
-	url, err := p.templater.Execute(action.URL, context)
+	url, err := p.templater.ExecuteURL(action.URL, context)
 	if err != nil {
 		return nil, fmt.Errorf("failed to template URL: %w", err)
 	}
@@ -1265,7 +1265,7 @@ func (p *Processor) processHTTPActionWithForEach(action *HTTPAction, context *Ev
 		Headers: action.Headers, MetricsType: "http",
 	}
 	return p.processActionForEach(cfg, context, func(elemCtx *EvaluationContext, pl resolvedPayload, headers map[string]string, _ int) (*Action, error) {
-		url, err := p.templater.Execute(action.URL, elemCtx)
+		url, err := p.templater.ExecuteURL(action.URL, elemCtx)
 		if err != nil {
 			return nil, &forEachElementError{ErrorType: "template_url_failed", Err: err}
 		}

@@ -400,13 +400,15 @@ By default every flow is fire-and-forget: a rule receives an event and publishes
 
 The HTTP specifics (synchronous handling, status codes, `503`/`504` mapping) live in [02 Gateway — Request/reply](./02-gateway.md#requestreply-synchronous-responses-and-the-httpnats-bridge). The NATS responder is a `router`-feature capability — no separate feature flag.
 
-### Message Values in Payloads and Subjects
+### Message Values in Payloads, Subjects and URLs
 
 A rule decides the shape of what it publishes; the message only fills in values.
 
 **Payloads.** When a payload template is JSON, text values are escaped as they go in, so a quote or line break in the message cannot break the JSON or add a field. The result must then be valid JSON, or the action fails. That mostly affects **unquoted** variables: `"temp": {temperature}` fails if `temperature` is missing or is text such as `n/a`. Quote it (`"temp": "{temperature}"`) if the sender may leave it out. Any other template, such as `Door {id} opened`, is plain text and is sent as rendered.
 
 **Subjects.** A value must be a single subject token. If it contains a dot, `*`, `>` or a space, the action fails, because otherwise the message could choose where the rule publishes. This applies to every variable in an action's `subject` (and `publishResponse.subject`), including values from KV. The exception is `{@subject}`, the whole trigger subject. If a field can contain dots, such as a repository or file name, put it in the payload instead.
+
+**URLs.** Write the scheme and host out: `https://{host}/status` is rejected when the rule loads, because otherwise the message could choose which server is called. For a host that differs per environment, use `${API_BASE_URL}` in a file rule. In the rest of the URL, each value is percent-encoded and stays inside the path segment or query value you put it in: `a/b` becomes `a%2Fb`. So use one variable per segment, and do not encode values yourself. A value that makes a segment `.` or `..` fails the action. A missing value still renders as an empty string, so guard a URL such as `/devices/{id}` with an `exists` condition.
 
 A failed action is logged as `failed to process action`, with the rule's name and trigger, and counted in `template_operations_total{status="error"}`. The message is not retried, since it would fail the same way again, and other rules still run. With `forEach`, only the failing element is skipped.
 
