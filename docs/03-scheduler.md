@@ -48,7 +48,7 @@ Descriptors (`@hourly`, `@daily`, `@every 1h30m`) are also accepted.
 >   ```
 >   registered schedule rule cron="*/5 * * * * *" nextRun=2026-09-01T14:32:05Z interval=5s
 >   ```
-> - The web rule builder shows a plain-English description under the cron input ("Every 5 seconds"). Note that a 6-field expression is edited on the builder's **Advanced** tab — the Simple visual editor only round-trips 5-field expressions and shows an "unsupported" notice otherwise. The description and next-run preview work on both tabs.
+> - The web rule builder shows what an expression means ("Every 5 seconds") and when it runs next, beside the YAML.
 
 ### Overlapping fires
 

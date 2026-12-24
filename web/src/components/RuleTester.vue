@@ -1,102 +1,55 @@
 <script setup>
-import { ref, computed, watch, inject, onMounted, onUnmounted } from 'vue'
-import { callEvaluateRule, getWasmState, loadWasm } from '../utils/wasm.js'
+// Runs the rule at the cursor through the engine as you type.
+import { ref, computed, watch, onUnmounted } from 'vue'
+import { callEvaluateRule } from '../utils/wasm.js'
+import { example } from '../utils/document.js'
+import { describe, nextRuns, PRESETS } from '../utils/cron.js'
 
 const props = defineProps({
-  rule: Object,
-  yaml: String,
-  // Index of the active rule within the file's YAML — the engine evaluates
-  // exactly one rule, defaulting to 0, so multi-rule files need this.
-  ruleIndex: { type: Number, default: 0 },
+  rule: Object,       // the rule's value, or null when the file has none
+  source: String,     // its YAML, alone
+  ruleKey: String,    // changes when another rule is shown
 })
+const emit = defineEmits(['set-cron'])
+const message = defineModel('message', { type: String })
 
-const inspectedFields = inject('inspectedFields', ref([]))
-const sampleMessage = inject('sampleMessage', ref(''))
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
-const messageModel = computed({
-  get: () => sampleMessage.value,
-  set: (v) => { sampleMessage.value = v },
-})
+// Empty means one that fits the rule's trigger.
+const subject = ref('')
+const path = ref('')
+const method = ref('')
+// These stay when another rule is shown: rules in a file often share them.
+const headers = ref('')
+const query = ref('')
+const kv = ref('')
+const time = ref('')
 
-const expanded = ref(true)
-const subjectInput = ref('')
-const pathInput = ref('')
-const methodInput = ref('POST')
-const showHeaders = ref(false)
-const headersInput = ref('')
-const showQuery = ref(false)
-const queryInput = ref('')
-const showKvMock = ref(false)
-const kvMockInput = ref('')
-const showMockTime = ref(false)
-const mockTimeInput = ref('')
-
-const loading = ref(false)
-const wasmLoading = ref(false)
 const result = ref(null)
-const error = ref(null)
+const error = ref('')
+const broken = ref(false) // the engine does not accept the rule; the editor says why
 
-// Track previous trigger values so we only auto-populate when the user hasn't customized.
-let prevSubject = ''
-let prevPath = ''
-let prevMethod = 'POST'
+const trigger = computed(() => props.rule?.trigger || {})
+const type = computed(() => ['nats', 'http', 'schedule'].find(t => trigger.value[t]))
+const needsMessage = computed(() => type.value === 'nats' && !message.value.trim())
 
-watch(() => props.rule?.trigger, (trigger) => {
-  if (!trigger) return
-  if (trigger.type === 'nats') {
-    const next = trigger.nats.subject || ''
-    if (subjectInput.value === '' || subjectInput.value === prevSubject) {
-      subjectInput.value = next
-    }
-    prevSubject = next
-  } else if (trigger.type === 'http') {
-    const nextPath = trigger.http.path || '/'
-    const nextMethod = trigger.http.method || 'POST'
-    if (pathInput.value === '' || pathInput.value === prevPath) {
-      pathInput.value = nextPath
-    }
-    if (methodInput.value === prevMethod) {
-      methodInput.value = nextMethod
-    }
-    prevPath = nextPath
-    prevMethod = nextMethod
+const matchLabel = computed(() => {
+  if (type.value === 'schedule') return result.value.matched ? 'Runs' : 'Does not run: a condition is not met'
+  return result.value.matched ? 'Matches' : 'Does not match'
+})
+
+const schedule = computed(() => trigger.value.schedule || {})
+const zone = computed(() => typeof schedule.value.timezone === 'string' ? schedule.value.timezone : '')
+const runs = computed(() => nextRuns(schedule.value.cron, 3, zone.value).map(formatRun))
+
+function formatRun(date) {
+  const options = { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
+  if (date.getSeconds()) options.second = '2-digit'
+  try {
+    return date.toLocaleString(undefined, { ...options, timeZone: zone.value || undefined })
+  } catch {
+    return date.toLocaleString(undefined, options) // not a zone name yet
   }
-}, { immediate: true, deep: true })
-
-const triggerType = computed(() => props.rule?.trigger?.type || 'nats')
-
-function kickoffWasm() {
-  const state = getWasmState()
-  if (state.ready || state.loading) return
-  wasmLoading.value = true
-  loadWasm()
-    .then(() => { wasmLoading.value = false })
-    .catch(() => {
-      wasmLoading.value = false
-      error.value = `Failed to load test engine: ${getWasmState().error || 'unknown error'}`
-    })
-}
-
-// Load WASM on mount (default-expanded) and when re-expanded after collapse.
-onMounted(() => {
-  if (expanded.value) kickoffWasm()
-  document.addEventListener('keydown', onKeydown)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', onKeydown)
-})
-
-watch(expanded, (val) => {
-  if (val) kickoffWasm()
-})
-
-function onKeydown(e) {
-  if (!expanded.value) return
-  if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return
-  if (loading.value || wasmLoading.value) return
-  e.preventDefault()
-  runTest()
 }
 
 function formatPayload(payload) {
@@ -108,238 +61,144 @@ function formatPayload(payload) {
   }
 }
 
-async function runTest() {
-  if (!sampleMessage.value.trim()) {
-    error.value = 'Sample message is required'
-    result.value = null
-    return
-  }
-
-  // Validate JSON
+function readObject(text, what) {
+  if (!text.trim()) return {}
   try {
-    JSON.parse(sampleMessage.value)
+    return JSON.parse(text)
   } catch (e) {
-    error.value = `Invalid JSON message: ${e.message}`
-    result.value = null
-    return
-  }
-
-  // Parse KV mock if provided
-  let kvMock = {}
-  if (kvMockInput.value.trim()) {
-    try {
-      kvMock = JSON.parse(kvMockInput.value)
-    } catch (e) {
-      error.value = `Invalid KV mock JSON: ${e.message}`
-      result.value = null
-      return
-    }
-  }
-
-  // Parse headers if provided
-  let headers = {}
-  if (headersInput.value.trim()) {
-    try {
-      headers = JSON.parse(headersInput.value)
-    } catch (e) {
-      error.value = `Invalid headers JSON: ${e.message}`
-      result.value = null
-      return
-    }
-  }
-
-  // Parse the query string if provided. Taken raw so it can be pasted straight
-  // from a URL; a leading "?" is tolerated. Only the first value of a repeated
-  // name is kept, matching the gateway.
-  const query = {}
-  const rawQuery = queryInput.value.trim().replace(/^\?/, '')
-  if (rawQuery) {
-    for (const [name, value] of new URLSearchParams(rawQuery)) {
-      if (!(name in query)) query[name] = value
-    }
-  }
-
-  // Validate mock time if provided — the engine silently ignores values it
-  // can't parse, so catch the mistake here instead.
-  const mockTime = mockTimeInput.value.trim()
-  if (mockTime && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(mockTime) || isNaN(Date.parse(mockTime)))) {
-    error.value = 'Invalid mock time — use RFC3339, e.g. 2026-06-10T14:30:00Z'
-    result.value = null
-    return
-  }
-
-  error.value = null
-  loading.value = true
-
-  try {
-    const options = {
-      triggerType: triggerType.value,
-      subject: subjectInput.value,
-      path: pathInput.value,
-      method: methodInput.value,
-      headers,
-      query,
-      kvMock,
-      mockTime,
-      ruleIndex: props.ruleIndex,
-    }
-
-    result.value = await callEvaluateRule(props.yaml, sampleMessage.value, options)
-
-    if (result.value.error) {
-      error.value = result.value.error
-    } else if (result.value.validationError) {
-      error.value = `Rule validation: ${result.value.validationError}`
-    }
-  } catch (e) {
-    error.value = `WASM error: ${e.message}`
-    result.value = null
-  } finally {
-    loading.value = false
+    throw new Error(`${what}: ${e.message}`)
   }
 }
+
+function options() {
+  // Taken raw, so it can be pasted from a URL. Like the gateway, only the first
+  // value of a repeated name is kept.
+  const params = {}
+  for (const [name, value] of new URLSearchParams(query.value.trim().replace(/^\?/, ''))) {
+    if (!(name in params)) params[name] = value
+  }
+  // The engine ignores a time it cannot read, so say so here.
+  const mockTime = time.value.trim()
+  if (mockTime && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(mockTime) || isNaN(Date.parse(mockTime)))) {
+    throw new Error('Time: write it like 2026-06-10T14:30:00Z')
+  }
+  return {
+    triggerType: type.value,
+    subject: subject.value || example(trigger.value.nats?.subject),
+    path: path.value || example(trigger.value.http?.path),
+    method: method.value || String(trigger.value.http?.method || 'POST').toUpperCase(),
+    headers: readObject(headers.value, 'Headers'),
+    query: params,
+    kvMock: readObject(kv.value, 'KV data'),
+    mockTime,
+    ruleIndex: 0,
+  }
+}
+
+let latest = 0
+async function run() {
+  const mine = ++latest
+  let next = null
+  let problem = ''
+  if (type.value && !needsMessage.value) {
+    try {
+      next = await callEvaluateRule(props.source, message.value, options())
+      problem = next.error || ''
+    } catch (e) {
+      problem = e.message
+    }
+  }
+  if (mine !== latest) return
+  broken.value = !!next?.validationError
+  result.value = broken.value ? null : next
+  error.value = problem
+}
+
+watch(() => props.ruleKey, () => { subject.value = path.value = method.value = '' })
+
+let timer = null
+watch([() => props.source, message, subject, path, method, headers, query, kv, time], () => {
+  clearTimeout(timer)
+  timer = setTimeout(run, 300)
+}, { immediate: true })
+onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
-  <div class="rule-tester" :class="{ expanded }">
-    <button class="tester-toggle" @click="expanded = !expanded">
-      <span class="tester-toggle-icon">{{ expanded ? '&#9662;' : '&#9656;' }}</span>
-      Test Rule
-      <span v-if="result && !error" class="tester-result-badge" :class="result.matched ? 'matched' : 'not-matched'">
-        {{ result.matched ? 'MATCHED' : 'NO MATCH' }}
-      </span>
-    </button>
+  <section class="rule-tester" aria-label="Test">
+    <h2>Test{{ rule?.name ? `: ${rule.name}` : '' }}</h2>
 
-    <div v-if="expanded" class="tester-body">
-      <!-- WASM loading state -->
-      <div v-if="wasmLoading" class="tester-loading">
-        <span class="loading-spinner"></span> Loading test engine...
-      </div>
+    <p v-if="!type" class="hint">Give the rule a trigger (nats, http or schedule) to test it.</p>
 
-      <!-- Inputs -->
-      <div class="field">
-        <label>Sample Message <span class="optional">(shared with inspector)</span></label>
-        <textarea
-          v-model="messageModel"
-          class="tester-message"
-          rows="6"
-          placeholder='{"temperature": 105, "sensor_id": "room1"}'
-          spellcheck="false"
-        ></textarea>
-      </div>
-
-      <!-- Trigger context -->
-      <div v-if="triggerType === 'nats'" class="field">
-        <label>Subject</label>
-        <input
-          v-model="subjectInput"
-          placeholder="sensors.temperature.room1"
-          autocapitalize="off"
-          autocorrect="off"
-          autocomplete="off"
-          spellcheck="false"
-        >
-      </div>
-      <div v-else-if="triggerType === 'http'" class="field-row">
-        <div class="field">
-          <label>Path</label>
-          <input
-            v-model="pathInput"
-            placeholder="/webhooks/github"
-            autocapitalize="off"
-            autocorrect="off"
-            autocomplete="off"
-            spellcheck="false"
-            inputmode="url"
-          >
+    <template v-else>
+      <div v-if="type === 'schedule'" class="field">
+        <p class="cron-description">{{ describe(schedule.cron) || 'Not a cron expression yet' }}</p>
+        <template v-if="runs.length">
+          <p class="hint">Next runs{{ zone ? `, ${zone}` : ', if the server is in your time zone' }}:</p>
+          <ul class="next-runs"><li v-for="r in runs" :key="r">{{ r }}</li></ul>
+        </template>
+        <div class="chips">
+          <button v-for="p in PRESETS" :key="p.cron" class="chip" :title="p.cron" @click="emit('set-cron', p.cron)">{{ p.label }}</button>
         </div>
+      </div>
+
+      <div v-else class="field">
+        <label for="test-message">Sample message</label>
+        <textarea id="test-message" v-model="message" class="code-input" rows="7" placeholder='{"temperature": 105}' spellcheck="false"></textarea>
+        <p class="hint">Its fields are suggested in the editor when you type {</p>
+      </div>
+
+      <div v-if="type === 'nats'" class="field">
+        <label for="test-subject">Subject</label>
+        <input id="test-subject" v-model="subject" :placeholder="example(trigger.nats.subject)" autocapitalize="off" autocomplete="off" spellcheck="false">
+      </div>
+      <div v-if="type === 'http'" class="field-row">
         <div class="field">
-          <label>Method</label>
-          <select v-model="methodInput">
-            <option v-for="m in ['GET','POST','PUT','PATCH','DELETE']" :key="m" :value="m">{{ m }}</option>
+          <label for="test-path">Path</label>
+          <input id="test-path" v-model="path" :placeholder="example(trigger.http.path)" autocapitalize="off" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field method">
+          <label for="test-method">Method</label>
+          <select id="test-method" v-model="method">
+            <option value="">{{ trigger.http.method || 'POST' }}</option>
+            <option v-for="m in METHODS" :key="m">{{ m }}</option>
           </select>
         </div>
       </div>
 
-      <!-- Optional sections -->
-      <div class="tester-options">
-        <label class="checkbox">
-          <input type="checkbox" v-model="showHeaders"> Headers
-        </label>
-        <label class="checkbox" v-if="triggerType === 'http'">
-          <input type="checkbox" v-model="showQuery"> Query Params
-        </label>
-        <label class="checkbox">
-          <input type="checkbox" v-model="showKvMock"> Mock KV Data
-        </label>
-        <label class="checkbox">
-          <input type="checkbox" v-model="showMockTime"> Mock Time
-        </label>
-      </div>
+      <details class="tester-more">
+        <summary>{{ type === 'schedule' ? 'KV data and time' : type === 'http' ? 'Headers, query, KV data and time' : 'Headers, KV data and time' }}</summary>
+        <div v-if="type !== 'schedule'" class="field">
+          <label for="test-headers">Headers <span class="optional">(JSON)</span></label>
+          <textarea id="test-headers" v-model="headers" class="code-input" rows="2" placeholder='{"X-Api-Key": "abc123"}' spellcheck="false"></textarea>
+        </div>
+        <div v-if="type === 'http'" class="field">
+          <label for="test-query">Query string</label>
+          <input id="test-query" v-model="query" placeholder="tenant=acme&amp;debug=1" autocapitalize="off" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="test-kv">KV data <span class="optional">(JSON: bucket, key, value)</span></label>
+          <textarea id="test-kv" v-model="kv" class="code-input" rows="3" placeholder='{"config": {"thresholds": {"max": 100}}}' spellcheck="false"></textarea>
+        </div>
+        <div class="field">
+          <label for="test-time">Time <span class="optional">(now if empty)</span></label>
+          <input id="test-time" v-model="time" placeholder="2026-06-10T14:30:00Z" autocapitalize="off" autocomplete="off" spellcheck="false">
+        </div>
+      </details>
 
-      <div v-if="showHeaders" class="field">
-        <label>Headers <span class="optional">(JSON object)</span></label>
-        <textarea
-          v-model="headersInput"
-          class="tester-kv"
-          rows="3"
-          placeholder='{"X-Api-Key": "abc123"}'
-          spellcheck="false"
-        ></textarea>
-      </div>
-
-      <div v-if="showQuery && triggerType === 'http'" class="field">
-        <label>Query Params <span class="optional">(query string, for {@query.name})</span></label>
-        <input
-          v-model="queryInput"
-          placeholder="tenant=acme&amp;debug=1"
-          autocapitalize="off"
-          autocorrect="off"
-          autocomplete="off"
-          spellcheck="false"
-        >
-      </div>
-
-      <div v-if="showKvMock" class="field">
-        <label>Mock KV Data <span class="optional">(JSON: bucket &rarr; key &rarr; value)</span></label>
-        <textarea
-          v-model="kvMockInput"
-          class="tester-kv"
-          rows="4"
-          placeholder='{"config": {"thresholds": {"max_temp": 100}}}'
-          spellcheck="false"
-        ></textarea>
-      </div>
-
-      <div v-if="showMockTime" class="field">
-        <label>Mock Time <span class="optional">(RFC3339 — for {@time...} / {@day...} conditions)</span></label>
-        <input
-          v-model="mockTimeInput"
-          placeholder="2026-06-10T14:30:00Z"
-          autocapitalize="off"
-          autocorrect="off"
-          autocomplete="off"
-          spellcheck="false"
-        >
-      </div>
-
-      <!-- Run button -->
-      <button class="primary-btn tester-run-btn" @click="runTest" :disabled="loading || wasmLoading" title="Run Test (Ctrl/Cmd+Enter)">
-        {{ loading ? 'Testing...' : 'Run Test' }}
-      </button>
-
-      <!-- Error -->
+      <p v-if="needsMessage" class="hint tester-prompt">Paste a sample message to see what this rule does with it.</p>
+      <p v-if="broken" class="hint tester-prompt">The test runs once the engine accepts the rule.</p>
       <div v-if="error" class="status error">{{ error }}</div>
 
       <!-- Results -->
-      <div v-if="result && !error" class="tester-results">
+      <div v-if="result && !error" class="tester-results" aria-live="polite">
         <div class="tester-match-status" :class="result.matched ? 'matched' : 'not-matched'">
-          {{ result.matched ? 'Rule Matched' : 'Rule Not Matched' }}
+          {{ matchLabel }}
         </div>
 
         <template v-if="result.matched && result.actions.length > 0">
           <div class="tester-actions-header">
-            Actions Generated: {{ result.actions.length }}
+            {{ result.actions.length }} action{{ result.actions.length === 1 ? '' : 's' }}
           </div>
 
           <div v-for="(action, i) in result.actions" :key="i" class="tester-action-card">
@@ -363,7 +222,7 @@ async function runTest() {
               </div>
               <div v-if="action.type === 'nats'" class="tester-action-field">
                 <span class="tester-field-label">Subject</span>
-                <code>{{ action.subject }}</code>
+                <code>{{ action.subject }}{{ action.mode ? ` (${action.mode})` : '' }}</code>
               </div>
               <div v-if="action.type === 'http'" class="tester-action-field">
                 <span class="tester-field-label">URL</span>
@@ -373,7 +232,7 @@ async function runTest() {
                 <span class="tester-field-label">Status Code</span>
                 <code>{{ action.statusCode }}</code>
               </div>
-              <div class="tester-action-field">
+              <div v-if="action.passthrough || action.payload" class="tester-action-field">
                 <span class="tester-field-label">Payload</span>
                 <pre class="tester-payload">{{ action.passthrough ? '(passthrough)' : formatPayload(action.payload) }}</pre>
               </div>
@@ -385,6 +244,6 @@ async function runTest() {
           </div>
         </template>
       </div>
-    </div>
-  </div>
+    </template>
+  </section>
 </template>

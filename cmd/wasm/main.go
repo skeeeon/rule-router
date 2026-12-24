@@ -1,8 +1,9 @@
 //go:build js && wasm
 
 // Command wasm compiles the rule engine to WebAssembly for the browser rule
-// tester. It exposes evaluateRule() to JavaScript and runs the same evaluation
-// path as `rule-cli check`, so results in the web UI match the daemon's.
+// tester. It exposes two functions to JavaScript: evaluateRule() runs the same
+// evaluation path as `rule-cli check`, and validateRules() the same checks as
+// `rule-cli lint`, so results in the web UI match the daemon's.
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"syscall/js"
 	"time"
+	_ "time/tzdata" // a browser has no zone files, so a rule with a timezone would not load
 
 	"rule-router/internal/logger"
 	"rule-router/internal/rule"
@@ -151,6 +153,11 @@ func evaluateRule(_ js.Value, args []js.Value) any {
 			method = "POST"
 		}
 		outcome, err = processor.ProcessHTTP(path, method, msgBytes, headers, opts.Query)
+	case "schedule":
+		// Fired once, as the cron would. There is no message to read.
+		for _, r := range processor.ScheduleRules() {
+			outcome, err = processor.ProcessSchedule(r)
+		}
 	default:
 		subject := opts.Subject
 		if subject == "" {
@@ -224,6 +231,28 @@ func evaluateRule(_ js.Value, args []js.Value) any {
 	return marshalResult(result)
 }
 
+// validateRules(yaml, forKV) returns "" if the router would accept the file, or
+// the reason it would not. forKV applies the rule for KV-stored files, which may
+// not use ${VAR}. For a file rule each ${VAR} is empty here, since a browser has
+// no environment.
+func validateRules(_ js.Value, args []js.Value) any {
+	if len(args) < 2 {
+		return "validateRules requires 2 arguments: yamlStr, forKV"
+	}
+	data := []byte(args[0].String())
+	loader := rule.NewLoader(logger.NewNop(), nil)
+	if args[1].Bool() {
+		loader = loader.DisallowEnv()
+	}
+	if _, err := loader.ParseAndValidateYAML(data, "this file"); err != nil {
+		return err.Error()
+	}
+	if err := rule.CheckStrict(data); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 func errorResult(msg string) string {
 	return marshalResult(evaluateResult{Error: msg})
 }
@@ -238,6 +267,7 @@ func marshalResult(result evaluateResult) string {
 
 func main() {
 	js.Global().Set("evaluateRule", js.FuncOf(evaluateRule))
+	js.Global().Set("validateRules", js.FuncOf(validateRules))
 
 	// Block forever — WASM must stay alive for JS to call the registered function
 	select {}

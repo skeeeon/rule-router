@@ -129,7 +129,7 @@ onUnmounted(() => { document.removeEventListener('keydown', onEscape) })
 
           <h3>Membership</h3>
           <table class="help-table"><tbody>
-            <tr><td class="mono">in</td><td>Value is in list (comma-separated)</td></tr>
+            <tr><td class="mono">in</td><td>Value is in a list, such as <code>[open, closed]</code></td></tr>
             <tr><td class="mono">not_in</td><td>Value is not in list</td></tr>
           </tbody></table>
 
@@ -137,7 +137,7 @@ onUnmounted(() => { document.removeEventListener('keydown', onEscape) })
           <table class="help-table"><tbody>
             <tr><td class="mono">exists</td><td>Field exists (no value needed)</td></tr>
             <tr><td class="mono">not_exists</td><td>Field is missing or null (no value needed)</td></tr>
-            <tr><td class="mono">recent</td><td>Timestamp within N seconds of now</td></tr>
+            <tr><td class="mono">recent</td><td>Timestamp within a duration of now, such as <code>30s</code> or <code>5m</code></td></tr>
           </tbody></table>
 
           <h3>Array</h3>
@@ -221,7 +221,7 @@ onUnmounted(() => { document.removeEventListener('keydown', onEscape) })
           </tbody></table>
 
           <h3>Schedule Trigger</h3>
-          <p class="help-text">Standard 5-field cron expression:</p>
+          <p class="help-text">A 5-field cron expression, or 6 with seconds first. <code>@hourly</code> and <code>@every 5m</code> work too:</p>
           <pre class="help-cron">minute  hour  day-of-month  month  day-of-week</pre>
           <table class="help-table"><tbody>
             <tr><td class="mono">*/5 * * * *</td><td>Every 5 minutes</td></tr>

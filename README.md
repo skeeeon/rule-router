@@ -63,7 +63,7 @@ Detailed documentation on the rule engine's features can be found in the `docs/`
 *   **[10 - Troubleshooting](./docs/10-troubleshooting.md)**: Common failure modes and how to diagnose them.
 *   **[11 - Configuration Reference](./docs/11-configuration.md)**: Every config section, field, default, and validation bound.
 *   **[12 - Metrics & Observability](./docs/12-observability.md)**: Full Prometheus metric catalogue, health checks, NATS service discovery, example queries and alerts.
-*   **[Rule Builder Web UI](./web/README.md)**: Visual rule creation, live YAML preview, in-browser rule testing via WASM, and NATS KV push/pull.
+*   **[Rule Builder Web UI](./web/README.md)**: A YAML editor for rules with suggestions, a live test beside it, and NATS KV push/pull.
 *   **[Docker Deployment](#quick-start)**: Docker Compose setup for local development and deployment.
 
 ---
@@ -333,7 +333,7 @@ You will see the message appear on the `alerts.>` subscription, having been proc
 
 *   **`cmd/rule-cli`**: A powerful command-line utility for linting, scaffolding, and testing your rules offline, enabling CI/CD and ensuring rule correctness. [**» View CLI README**](./cmd/rule-cli/README.md)
 
-*   **`web`**: A visual rule builder web UI. Build rules with a guided form, preview YAML in real time, test rules against sample messages using the Go engine compiled to WebAssembly, and push directly to NATS KV via WebSocket. [**» View Web UI README**](./web/README.md)
+*   **`web`**: A web editor for rules. Write YAML with suggestions and templates, see what a rule does with a sample message as you type, using the Go engine compiled to WebAssembly, and push directly to NATS KV via WebSocket. [**» View Web UI README**](./web/README.md)
 
 ## Monitoring
 

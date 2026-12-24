@@ -24,24 +24,14 @@ export async function testConnection({ url, creds }) {
   await nc.close()
 }
 
-export async function connectAndPush({ url, creds, bucket, key, yamlString }) {
-  const nc = await wsconnect(buildOpts(url, creds))
-  try {
-    const kvm = new Kvm(nc)
-    const kv = await kvm.open(bucket)
-    await kv.put(key, new TextEncoder().encode(yamlString))
-  } finally {
-    await nc.close()
-  }
-}
-
-export async function pushMultiple({ url, creds, bucket, files }) {
+// files: [{ name, text }]; the name is the key.
+export async function pushFiles({ url, creds, bucket, files }) {
   const nc = await wsconnect(buildOpts(url, creds))
   try {
     const kvm = new Kvm(nc)
     const kv = await kvm.open(bucket)
     for (const f of files) {
-      await kv.put(f.file, new TextEncoder().encode(f.yaml))
+      await kv.put(f.name, new TextEncoder().encode(f.text))
     }
   } finally {
     await nc.close()

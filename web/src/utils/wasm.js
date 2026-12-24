@@ -1,5 +1,6 @@
 // WASM loader for the Go rule evaluation engine.
-// Lazy-loads tester.wasm on first use and exposes evaluateRule().
+// Lazy-loads tester.wasm on first use and exposes evaluateRule() and
+// validateRules().
 
 let wasmReady = false
 let wasmLoading = false
@@ -47,4 +48,14 @@ export async function callEvaluateRule(yamlStr, messageStr, options) {
 
   const resultJSON = globalThis.evaluateRule(yamlStr, messageStr, JSON.stringify(options))
   return JSON.parse(resultJSON)
+}
+
+// Asks the engine itself whether it would load this file. Returns '' if so, or
+// the reason it would not. forKV: the file is going to a KV bucket.
+export async function callValidateRules(yamlStr, forKV = false) {
+  await loadWasm()
+  if (typeof globalThis.validateRules !== 'function') {
+    throw new Error('tester.wasm is older than this page; rebuild it')
+  }
+  return globalThis.validateRules(yamlStr, forKV)
 }

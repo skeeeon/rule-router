@@ -1,8 +1,8 @@
-// Context-variable catalog used by FieldSuggestInput for autocomplete.
+// Context-variable catalog for the editor's autocomplete.
 // Mirrors the runtime variables documented in HelpModal.vue and resolved by
 // internal/rule (subject_context, http_context, condition_resolver).
 //
-// Each entry has the same shape as inspectedFields ({ path, type, sample }),
+// Each entry has the same shape as a field from json-fields.js,
 // plus a `category` label so the dropdown can show where the variable comes
 // from.
 
@@ -30,6 +30,8 @@ const ALWAYS_AVAILABLE = [
   { path: '@random.int(1,100)',           type: 'func', category: 'Func', sample: 'Random integer, inclusive (unquoted)' },
   { path: '@random.float(0,1,2)',         type: 'func', category: 'Func', sample: 'Random float, 3rd arg = decimals (unquoted)' },
   { path: '@random.choice(open,closed)',  type: 'func', category: 'Func', sample: 'One of the listed values (quote it)' },
+
+  { path: '@kv.', type: 'string', category: 'KV', sample: 'KV value: @kv.bucket.key or @kv.bucket.key:path' },
 ]
 
 // Variables tied to a NATS-triggered rule.
@@ -59,14 +61,14 @@ const FOREACH_VARS = [
 // Split a NATS subject into tokens for @subject.N suggestions.
 // "sensors.*.room1.>" -> ["sensors", "*", "room1", ">"]
 function natsSubjectTokens(subject) {
-  if (!subject) return []
+  if (typeof subject !== 'string') return []
   return subject.split('.').filter(t => t !== '')
 }
 
 // Split an HTTP path into segments for @path.N suggestions.
 // "/webhooks/github/pr" -> ["webhooks", "github", "pr"]
 function httpPathTokens(path) {
-  if (!path) return []
+  if (typeof path !== 'string') return []
   return path.replace(/^\/+|\/+$/g, '').split('/').filter(t => t !== '')
 }
 
@@ -92,17 +94,16 @@ function httpTokenVars(path) {
 }
 
 // buildContextVars returns the suggestion list relevant to the given trigger.
-// The trigger object follows the shape produced by createRule() in state.js.
+// It takes the trigger as it is written in the YAML.
 export function buildContextVars(trigger) {
   const out = [...ALWAYS_AVAILABLE]
 
-  const type = trigger?.type
-  if (type === 'nats') {
-    out.push(...natsTokenVars(trigger.nats?.subject))
+  if (trigger?.nats) {
+    out.push(...natsTokenVars(trigger.nats.subject))
     out.push(...NATS_VARS)
     out.push(...FOREACH_VARS)
-  } else if (type === 'http') {
-    out.push(...httpTokenVars(trigger.http?.path))
+  } else if (trigger?.http) {
+    out.push(...httpTokenVars(trigger.http.path))
     out.push(...HTTP_VARS)
     out.push(...FOREACH_VARS)
   }
@@ -110,6 +111,3 @@ export function buildContextVars(trigger) {
 
   return out
 }
-
-// Exposed for tests / future reuse.
-export { ALWAYS_AVAILABLE, NATS_VARS, HTTP_VARS, FOREACH_VARS, natsSubjectTokens, httpPathTokens }
