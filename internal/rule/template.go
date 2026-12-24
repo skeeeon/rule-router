@@ -1,6 +1,7 @@
 package rule
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -22,10 +23,74 @@ func NewTemplateEngine(log *logger.Logger) *TemplateEngine {
 	return &TemplateEngine{logger: log}
 }
 
-// Execute renders a template string using the provided context.
-// It is a single-pass scanner; resolving each {...} token, nested ones included,
-// belongs to EvaluationContext.evalVariable, which conditions share.
+// Execute renders a template string using the provided context. Values go in as
+// they are: use ExecutePayload for a payload and ExecuteSubject for a subject.
 func (te *TemplateEngine) Execute(template string, context *EvaluationContext) (string, error) {
+	return te.render(template, context, func(_ string, val any) (string, error) {
+		return valueToString(val), nil
+	})
+}
+
+// ExecutePayload renders an action's payload. In a JSON template, text is
+// escaped, so a value cannot end the string it sits in and add fields of its
+// own. The result must then be JSON, or the action fails: that covers what
+// escaping cannot, such as text where the template expects a number.
+func (te *TemplateEngine) ExecutePayload(template string, context *EvaluationContext) (string, error) {
+	if !isJSONTemplate(template) {
+		return te.Execute(template, context)
+	}
+	out, err := te.render(template, context, func(_ string, val any) (string, error) {
+		if s, ok := val.(string); ok {
+			return escapeJSON(s)
+		}
+		return valueToString(val), nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if !json.Valid([]byte(out)) {
+		return "", errors.New("rendered payload is not valid JSON (is an unquoted variable missing, or not a number?)")
+	}
+	return out, nil
+}
+
+// ExecuteSubject renders a subject. A value may not add subject levels or
+// wildcards, or a message could choose where the action publishes. {@subject}
+// is exempt: it is the trigger's whole subject, so its dots are intended.
+func (te *TemplateEngine) ExecuteSubject(template string, context *EvaluationContext) (string, error) {
+	return te.render(template, context, func(name string, val any) (string, error) {
+		s := valueToString(val)
+		if name != "@subject" && strings.ContainsAny(s, ".*> \t\r\n") {
+			return "", fmt.Errorf("{%s} is %q, which is not a single subject token", name, s)
+		}
+		return s, nil
+	})
+}
+
+// render resolves each variable, nested ones included, through
+// EvaluationContext.evalVariable, which conditions share. text turns the
+// resolved value into what goes in the output.
+func (te *TemplateEngine) render(template string, context *EvaluationContext, text func(name string, val any) (string, error)) (string, error) {
+	return replaceVariables(template, func(name string) (string, error) {
+		val, found, err := context.evalVariable(name, 0)
+		if err != nil {
+			return "", err
+		}
+		// A variable that doesn't resolve renders as an empty string.
+		// That's intentional (templates stay lenient), but it silently
+		// masks typos like {sensor.reeding}, so leave a debug breadcrumb
+		// for operators chasing blank fields.
+		if !found {
+			te.logger.Debug("template variable did not resolve; rendering empty",
+				"variable", name)
+		}
+		return text(name, val)
+	})
+}
+
+// replaceVariables is the single-pass scanner: it swaps each {...} token for
+// what value returns and copies everything else.
+func replaceVariables(template string, value func(name string) (string, error)) (string, error) {
 	// Fast path: no variables
 	if !strings.Contains(template, "{") {
 		return template, nil
@@ -36,32 +101,54 @@ func (te *TemplateEngine) Execute(template string, context *EvaluationContext) (
 	sb.Grow(len(template) * 2)
 
 	for i := 0; i < len(template); i++ {
-		if template[i] == '{' {
-			// Quotes, spaces and the like mean JSON structure rather than a
-			// variable; then the brace is literal text.
-			if end := closingBrace(template, i); end >= 0 && isValidTemplateStructure(template[i+1:end]) {
-				name := template[i+1 : end]
-				val, found, err := context.evalVariable(name, 0)
-				if err != nil {
-					return "", err
-				}
-				// A variable that doesn't resolve renders as an empty string.
-				// That's intentional (templates stay lenient), but it silently
-				// masks typos like {sensor.reeding}, so leave a debug breadcrumb
-				// for operators chasing blank fields.
-				if !found {
-					te.logger.Debug("template variable did not resolve; rendering empty",
-						"variable", name)
-				}
-				sb.WriteString(valueToString(val))
-				i = end
-				continue
+		if end := variableEnd(template, i); end >= 0 {
+			s, err := value(template[i+1 : end])
+			if err != nil {
+				return "", err
 			}
+			sb.WriteString(s)
+			i = end
+			continue
 		}
 		sb.WriteByte(template[i])
 	}
 
 	return sb.String(), nil
+}
+
+// variableEnd returns the index of the brace that closes the variable starting
+// at i, or -1 when no variable starts there. Quotes, spaces and the like inside
+// the braces mean JSON structure; then the brace is literal text.
+func variableEnd(template string, i int) int {
+	if template[i] != '{' {
+		return -1
+	}
+	if end := closingBrace(template, i); end >= 0 && isValidTemplateStructure(template[i+1:end]) {
+		return end
+	}
+	return -1
+}
+
+// isJSONTemplate reports whether a payload template is a JSON object, array or
+// string: it is JSON once every variable is a 0, which is valid both inside
+// quotes and bare. "[ALERT] {msg}" is therefore plain text, and so is a template
+// that starts with a variable.
+func isJSONTemplate(template string) bool {
+	t := strings.TrimSpace(template)
+	if t == "" || !strings.ContainsRune(`{["`, rune(t[0])) || variableEnd(t, 0) >= 0 {
+		return false
+	}
+	sample, _ := replaceVariables(t, func(string) (string, error) { return "0", nil })
+	return json.Valid([]byte(sample))
+}
+
+// escapeJSON returns s as it is written between the quotes of a JSON string.
+func escapeJSON(s string) (string, error) {
+	b, err := json.MarshalWithOption(s, json.DisableHTMLEscape())
+	if err != nil {
+		return "", err
+	}
+	return string(b[1 : len(b)-1]), nil
 }
 
 // isValidTemplateStructure checks if the string inside braces looks like a valid variable.

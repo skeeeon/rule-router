@@ -315,7 +315,7 @@ A rule action can update a KV bucket by publishing to the bucket's underlying su
 
 **When to reach for it:** Promoting an event stream into a "current state" view. Subsequent rules read the latest value with `{@kv.user_locations.{user_id}:region}`. The bucket's history setting (`nats kv add ... --history=N`) controls how much past state is retained.
 
-**Optional fields.** A missing field renders as an empty string. Inside quotes that is harmless (`"region": ""`), but an unquoted number, array, or object leaves a hole — `"lat": ,` — and the KV value stops being JSON, so every later `{@kv...:path}` lookup on it fails. Worse, dropping the field from the payload instead doesn't help when its *absence is the news*: a rule gated on `exists` never fires when the field disappears, so the KV entry keeps the last value forever. Split on presence instead, with an `exists` rule that copies the field and a `not_exists` rule that writes an explicit empty value:
+**Optional fields.** A missing field renders as an empty string. Inside quotes that is harmless (`"region": ""`), but an unquoted number, array, or object leaves a hole — `"lat": ,` — so the payload is not JSON, the action fails, and the KV entry keeps its old value. And dropping the field from the payload instead doesn't help when its *absence is the news*: a rule gated on `exists` never fires when the field disappears, so the KV entry keeps the last value forever. Split on presence instead, with an `exists` rule that copies the field and a `not_exists` rule that writes an explicit empty value:
 
 ```yaml
 - trigger:

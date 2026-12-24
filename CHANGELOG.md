@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Breaking changes
+- **A JSON payload that does not render as valid JSON is no longer published.** `"card": {card_value}` with no `card_value` used to publish `"card": ,`. The action now fails with a log line that names the rule. Quote any variable the sender may leave out: `"card": "{card_value}"`. A text field that itself holds JSON, inserted without quotes, fails too; objects and arrays in the message still work.
+- **A value in an action's subject must be a single token.** If it contains a dot, `*`, `>` or a space, the action fails. `{@subject}` still keeps its dots, but a value from KV may not contain any either. Check rules that put free text or names in a subject. The GitHub examples did this with the repository name, which can contain dots; they now publish to `github.push` and `github.pr.opened`, and the name is in the payload.
+
+### Fixes
+- **Text from a message can no longer break or change a JSON payload.** Values were inserted as they were, so a quote in a field produced invalid JSON, and a crafted value such as `x","level":"critical` could override a field the rule had set. Text is now escaped. Payloads that are not JSON are unchanged. This applies to NATS, HTTP and `respond` actions, `merge` and `forEach`.
+- **A synchronous route returns `500` when its response cannot be built**, instead of the `404` that means no condition matched.
+- **`rule-cli check`, `rule-cli test` and the web tester show why an action failed** instead of reporting that the rule did not match.
+
 ## [0.27.0] - 2026-12-22
 
 ### Breaking changes

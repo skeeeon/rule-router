@@ -21,7 +21,7 @@
         value: "opened"
   action:
     nats:
-      subject: "github.pr.{repository.name}.opened"
+      subject: "github.pr.opened"
       payload: |
         {
           "event": "pr_opened",

@@ -143,6 +143,36 @@ func TestWebhookHandler_QueryParams(t *testing.T) {
 // TestWebhookHandler_QueryDoesNotAffectRouting pins that rule matching and the
 // metrics label key off the path alone: a query string must not turn a known
 // path into a 404, nor make an unknown one match.
+// A respond rule that matched but could not build its payload is a 500, not the
+// 404 that means no condition matched.
+func TestWebhookHandler_RespondPayloadFailure(t *testing.T) {
+	log := logger.NewNop()
+	proc := rule.NewProcessor(log)
+	r := rule.Rule{
+		Trigger: rule.Trigger{HTTP: &rule.HTTPTrigger{Path: "/quote", Method: "POST"}},
+		Conditions: &rule.Conditions{Operator: "and", Items: []rule.Condition{
+			{Field: "{kind}", Operator: "eq", Value: "quote"},
+		}},
+		Action: rule.Action{Respond: &rule.RespondAction{Payload: `{"qty":{qty}}`}},
+	}
+	if err := proc.LoadRules([]rule.Rule{r}); err != nil {
+		t.Fatalf("LoadRules: %v", err)
+	}
+	s := NewInboundServer(log, nil, proc, nil, nil, &Config{})
+
+	for body, want := range map[string]int{
+		`{"kind":"quote","qty":2}`: http.StatusOK,
+		`{"kind":"quote"}`:         http.StatusInternalServerError,
+		`{"kind":"other"}`:         http.StatusNotFound,
+	} {
+		w := httptest.NewRecorder()
+		s.webhookHandler(w, httptest.NewRequest(http.MethodPost, "/quote", strings.NewReader(body)))
+		if w.Code != want {
+			t.Errorf("%s: got %d, want %d", body, w.Code, want)
+		}
+	}
+}
+
 func TestWebhookHandler_QueryDoesNotAffectRouting(t *testing.T) {
 	s := newQueryTestServer(t)
 

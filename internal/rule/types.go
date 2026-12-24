@@ -79,6 +79,10 @@ type Outcome struct {
 	// Deferred batches belong to a deferred.Coalescer, which emits the last
 	// batch submitted per key when its window closes.
 	Deferred []DeferredBatch
+	// Errors holds one entry per matched rule whose action could not be built.
+	// They are already logged and counted; a caller reads them to tell a failed
+	// rule from one whose conditions did not match.
+	Errors []error
 }
 
 // Empty reports whether evaluation produced no actions at all.

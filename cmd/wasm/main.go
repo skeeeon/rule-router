@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"syscall/js"
 	"time"
@@ -160,6 +161,10 @@ func evaluateRule(_ js.Value, args []js.Value) any {
 
 	if err != nil {
 		return marshalResult(evaluateResult{Error: fmt.Sprintf("processing error: %v", err)})
+	}
+
+	if len(outcome.Errors) > 0 {
+		return marshalResult(evaluateResult{Error: fmt.Sprintf("the rule matched, but its action failed: %v", errors.Join(outcome.Errors...))})
 	}
 
 	actions := outcome.All()

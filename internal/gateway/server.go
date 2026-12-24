@@ -553,6 +553,11 @@ func (s *InboundServer) handleSync(w http.ResponseWriter, r *http.Request, rt ro
 		}
 	}
 
+	if !responded && len(outcome.Errors) > 0 {
+		// A rule matched, but its answer could not be built.
+		s.writeSyncError(w, rt, http.StatusInternalServerError, "Internal Server Error", start)
+		return
+	}
 	if !responded {
 		// The path has a sync rule (HasSyncHTTPPath) but no respond/request action
 		// fired this time — conditions didn't match. Nothing to return.

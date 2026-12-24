@@ -149,7 +149,7 @@ HMAC is configured **per rule** (not globally) on the HTTP trigger:
         prefix: "sha256="                 # optional: stripped from the header value
   action:
     nats:
-      subject: "github.push.{repository.name}"
+      subject: "github.push"
       passthrough: true
 ```
 

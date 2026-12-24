@@ -30,7 +30,7 @@
         value: "push"
   action:
     nats:
-      subject: "github.push.{repository.name}"
+      subject: "github.push"
       payload: |
         {
           "event": "push",

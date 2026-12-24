@@ -1065,9 +1065,12 @@ func (t *Tester) QuickCheck(rulePath, messagePath, subjectOverride, kvMockPath s
 			}
 			fmt.Println("-----------------------")
 		}
-	} else {
+	} else if len(outcome.Errors) == 0 {
 		fmt.Println("Rule Matched: False")
 		fmt.Printf("Processing Time: %v\n", duration)
+	}
+	if len(outcome.Errors) > 0 {
+		return fmt.Errorf("the rule matched, but its action failed: %w", errors.Join(outcome.Errors...))
 	}
 	return nil
 }
@@ -1246,6 +1249,10 @@ func (t *Tester) runSingleTestCase(processor *rule.Processor, messagePath string
 	}
 
 	matched := len(actions) > 0
+	if shouldMatch && !matched && len(outcome.Errors) > 0 {
+		result.Error = fmt.Sprintf("the rule matched, but its action failed: %v", errors.Join(outcome.Errors...))
+		return result
+	}
 	if matched != shouldMatch {
 		result.Error = fmt.Sprintf("expected match=%v, got match=%v", shouldMatch, matched)
 		return result

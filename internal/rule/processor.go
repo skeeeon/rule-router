@@ -837,8 +837,8 @@ func secretToString(v any) string {
 }
 
 // triggerLabel returns a stable, low-cardinality identifier for a rule's trigger,
-// used as the `trigger` label on rule_matches_total. There is no rule-name field,
-// so the trigger descriptor is the closest per-rule identity available. Cardinality
+// used as the `trigger` label on rule_matches_total. A rule's name is
+// optional, so the trigger descriptor is the closest per-rule identity. Cardinality
 // is bounded by the number of distinct triggers (operator-authored).
 func triggerLabel(r *Rule) string {
 	switch {
@@ -917,7 +917,9 @@ func (p *Processor) evaluateRules(rules []*Rule, context *EvaluationContext, tri
 				if p.metrics != nil {
 					p.metrics.IncTemplateOpsTotal("error")
 				}
-				p.logger.Error("failed to process action", "error", err, "triggerType", triggerType)
+				p.logger.Error("failed to process action",
+					"rule", rule.Name, "trigger", triggerLabel(rule), "error", err)
+				out.Errors = append(out.Errors, err)
 				for _, release := range releases {
 					release()
 				}
@@ -1103,7 +1105,7 @@ func (p *Processor) resolvePayload(passthrough, merge bool, payloadTemplate stri
 		}
 		return resolvedPayload{Raw: mergedBytes, Passthrough: true}, nil
 	}
-	payload, err := p.templater.Execute(payloadTemplate, context)
+	payload, err := p.templater.ExecutePayload(payloadTemplate, context)
 	if err != nil {
 		return resolvedPayload{}, fmt.Errorf("failed to template payload: %w", err)
 	}
@@ -1129,7 +1131,7 @@ func (p *Processor) processNATSAction(action *NATSAction, context *EvaluationCon
 		DedupeKey:   action.DedupeKey,
 	}
 
-	subject, err := p.templater.Execute(action.Subject, context)
+	subject, err := p.templater.ExecuteSubject(action.Subject, context)
 	if err != nil {
 		return nil, fmt.Errorf("failed to template subject: %w", err)
 	}
@@ -1181,7 +1183,7 @@ func (p *Processor) processNATSActionWithForEach(action *NATSAction, context *Ev
 		Headers: action.Headers, MetricsType: "nats",
 	}
 	return p.processActionForEach(cfg, context, func(elemCtx *EvaluationContext, pl resolvedPayload, headers map[string]string, i int) (*Action, error) {
-		subject, err := p.templater.Execute(action.Subject, elemCtx)
+		subject, err := p.templater.ExecuteSubject(action.Subject, elemCtx)
 		if err != nil {
 			return nil, &forEachElementError{ErrorType: "template_subject_failed", Err: err}
 		}
@@ -1244,7 +1246,7 @@ func (p *Processor) processHTTPAction(action *HTTPAction, context *EvaluationCon
 	}
 
 	if action.PublishResponse != nil {
-		subj, err := p.templater.Execute(action.PublishResponse.Subject, context)
+		subj, err := p.templater.ExecuteSubject(action.PublishResponse.Subject, context)
 		if err != nil {
 			return nil, fmt.Errorf("failed to template publishResponse.subject: %w", err)
 		}
@@ -1273,7 +1275,7 @@ func (p *Processor) processHTTPActionWithForEach(action *HTTPAction, context *Ev
 		}
 		var publishResponse *PublishResponseSpec
 		if action.PublishResponse != nil {
-			subj, err := p.templater.Execute(action.PublishResponse.Subject, elemCtx)
+			subj, err := p.templater.ExecuteSubject(action.PublishResponse.Subject, elemCtx)
 			if err != nil {
 				return nil, &forEachElementError{ErrorType: "template_publish_response_subject_failed", Err: err}
 			}
@@ -1344,7 +1346,7 @@ func (p *Processor) processActionForEach(
 			}
 			pl = resolvedPayload{Raw: mergedBytes, Passthrough: true}
 		} else {
-			payload, err := p.templater.Execute(cfg.Payload, elementContext)
+			payload, err := p.templater.ExecutePayload(cfg.Payload, elementContext)
 			if err != nil {
 				p.logElementError(result, i, "template_payload_failed", cfg.ForEach, err)
 				continue
@@ -1467,7 +1469,7 @@ func deepMerge(base, overlay map[string]any) map[string]any {
 // applyMerge templates the overlay payload, parses it as a JSON object, deep-merges
 // it onto base, and returns the resulting JSON bytes.
 func (p *Processor) applyMerge(payloadTemplate string, base map[string]any, context *EvaluationContext) ([]byte, error) {
-	overlayStr, err := p.templater.Execute(payloadTemplate, context)
+	overlayStr, err := p.templater.ExecutePayload(payloadTemplate, context)
 	if err != nil {
 		return nil, fmt.Errorf("merge: failed to template overlay: %w", err)
 	}

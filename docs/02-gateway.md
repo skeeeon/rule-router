@@ -92,7 +92,7 @@ Form bodies are what HTML form posts and many embedded/industrial devices send. 
 Four things to know about form bodies:
 
 1. **Every value is a string.** Types are not inferred, because inferring them corrupts data — a PIN of `007` would become `7`. Conditions coerce transparently, so `gte: 80` above works against the string `"93"`.
-2. **Quote optional fields in payload templates.** An unresolved variable renders as an empty string, so `"card": {card_value}` on a request that omits `card_value` produces invalid JSON. Write `"card": "{card_value}"` for anything the sender may leave out.
+2. **Quote optional fields in payload templates.** An unresolved variable renders as an empty string, so `"card": {card_value}` on a request that omits `card_value` is not valid JSON, and the action fails. Write `"card": "{card_value}"` for anything the sender may leave out.
 3. **A repeated field becomes an array,** reachable as `{tag.0}` or via `forEach`.
 4. **A malformed body is rejected** rather than partially parsed. This is stricter than the JSON path on purpose: a silently dropped field reads as absent and can flip a condition instead of raising an error.
 
@@ -137,7 +137,7 @@ Most providers (GitHub, Shopify, …) authenticate webhooks with an **HMAC of th
         prefix: "sha256="                     # optional; stripped before decoding
   action:
     nats:
-      subject: "github.push.{repository.name}"
+      subject: "github.push"
       passthrough: true
 ```
 
