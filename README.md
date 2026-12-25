@@ -47,6 +47,8 @@ The platform uses a simple `Trigger -> Conditions -> Action` model defined in YA
 
 **» For a complete guide, see the [Core Concepts documentation](./docs/01-core-concepts.md).**
 
+![The Rule Builder web UI: rule files, the YAML editor and a live test](docs/images/rule-builder.png)
+
 ## Documentation
 
 Detailed documentation on the rule engine's features can be found in the `docs/` directory:

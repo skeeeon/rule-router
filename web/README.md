@@ -2,6 +2,8 @@
 
 A web editor for Rule Router rules: files on the left, YAML in the middle, and a test on the right that shows what the rule at the cursor does with a sample message, as you type. The checks and the test use the real rule engine, compiled to WebAssembly.
 
+![Rule files on the left, the YAML editor in the middle and a live test on the right](../docs/images/rule-builder.png)
+
 For writing many rules, or writing them with an AI assistant, `rule-cli` (`lint`, `check`, `test`, `kv pull`, `kv push`) is the better tool. This page is for reading, testing, and changing rules.
 
 ## Features
