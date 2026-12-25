@@ -17,10 +17,10 @@
 # message, and leaving a region overwrites the entry with [] instead of leaving
 # it stale.
 #
-# Sample subject: owntracks.brian.3C2CAFDE-AE65-4001-8EEB-2311CCC45B6D
+# Sample subject: owntracks.alice.phone
 # Sample message:
-# {"_type":"location","acc":14,"lat":39.297782,"lon":-94.560702,
-#  "inregions":["home"],"ssid":"AirForceWAN","tst":1790891750, ...}
+# {"_type":"location","acc":14,"lat":51.500729,"lon":-0.124625,
+#  "inregions":["home"],"ssid":"HomeWiFi","tst":1790000000, ...}
 
 # In one or more regions
 - trigger:
