@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"rule-router/internal/logger"
 	"rule-router/internal/rule"
+	"rule-router/internal/rulebucket"
 )
 
 var kvCmd = &cobra.Command{
@@ -219,7 +220,7 @@ func runKVPush(cmd *cobra.Command, args []string) error {
 	store, err := js.KeyValue(ctx, bucket)
 	if err != nil {
 		// Try to create it
-		store, err = js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: bucket})
+		store, err = rulebucket.Create(ctx, js, bucket)
 		if err != nil {
 			return fmt.Errorf("failed to access or create KV bucket %q: %w", bucket, err)
 		}

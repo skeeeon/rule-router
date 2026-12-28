@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"rule-router/internal/logger"
 	"rule-router/internal/rule"
+	"rule-router/internal/rulebucket"
 )
 
 // KV watch re-establishment backoff bounds, shared by RuleKVManager and
@@ -85,7 +86,7 @@ func (m *RuleKVManager) Watch(ctx context.Context) error {
 		store, err := js.KeyValue(ctx, m.kvBucket)
 		if err != nil {
 			if errors.Is(err, jetstream.ErrBucketNotFound) && m.autoProvision {
-				store, err = js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: m.kvBucket})
+				store, err = rulebucket.Create(ctx, js, m.kvBucket)
 				if err != nil {
 					m.watchErr = fmt.Errorf("failed to auto-create rules KV bucket %q: %w", m.kvBucket, err)
 					return

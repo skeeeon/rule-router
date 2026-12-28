@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Improvements
+- **The rules bucket can be created on Synadia Cloud**, by the router and by `rule-cli kv push`. An account that refuses a bucket without a maximum size gets one of 64 MiB. Everywhere else the bucket still has no limit.
+
 ### Fixes
 - **The web rule builder no longer runs with an old engine.** After an update, a browser could keep using its cached `tester.wasm`, and `npm run build` packaged whatever copy was on the disk. The page then said "tester.wasm is older than this page" and checked nothing. The build now makes the engine itself, and each build gives it a new address.
 - **The web rule builder says when it is still loading the engine.** On a slow connection it showed no test result and no reason, and said a new rule was accepted before it was checked.
