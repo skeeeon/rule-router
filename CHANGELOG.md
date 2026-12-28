@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-27
+
 ### Improvements
 - **The rules bucket can be created on Synadia Cloud**, by the router and by `rule-cli kv push`. An account that refuses a bucket without a maximum size gets one of 64 MiB. Everywhere else the bucket still has no limit.
 
@@ -431,6 +433,7 @@
 - Signature verification
 - Rule-cli utility
 
+[0.29.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.29.0
 [0.28.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.28.0
 [0.27.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.27.0
 [0.26.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.26.0
