@@ -298,7 +298,7 @@ When enabled, rules load from a NATS KV bucket instead of the `rules/` directory
 |-------|------|---------|-------------|
 | `enabled` | bool | `false` | Load rules from KV instead of files. |
 | `bucket` | string | `"rules"` | KV bucket holding rules. Required (non-empty) when enabled. |
-| `autoProvision` | bool | `false` | Create the bucket with JetStream defaults if it doesn't exist. No-op if the bucket already exists. |
+| `autoProvision` | bool | `false` | Create the bucket with JetStream defaults (64 MiB maximum if the account requires a size) if it doesn't exist. No-op if the bucket already exists. |
 
 ---
 

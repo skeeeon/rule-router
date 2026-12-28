@@ -19,6 +19,8 @@ Standalone application that manages authentication tokens for external APIs and 
 nats kv add tokens
 ```
 
+On an account that requires a maximum size, such as Synadia Cloud, add `--max-bucket-size`.
+
 ### 2. Set Environment Variables
 
 ```bash

@@ -47,7 +47,7 @@ The default is `false`. Auto-provisioning only fires when the bucket does not ye
 | Setting | Use when |
 |---------|----------|
 | `autoProvision: false` | Strict GitOps / IaC workflows where bucket creation must go through Terraform, NACK CRDs, or an explicit `nats kv add` step that is reviewed alongside other infra changes. |
-| `autoProvision: true` | First-run convenience. The application creates the bucket with JetStream defaults (history=1, no TTL, single replica, file storage) on initial startup, and you tune it afterwards with `nats kv edit rules` (or `nats stream edit KV_rules` for the underlying stream). Safe to leave on in production — it never modifies an existing bucket. |
+| `autoProvision: true` | First-run convenience. The application creates the bucket with JetStream defaults (history=1, no TTL, single replica, file storage; 64 MiB maximum on an account that requires a size, such as Synadia Cloud) on initial startup, and you tune it afterwards with `nats kv edit rules` (or `nats stream edit KV_rules` for the underlying stream). Safe to leave on in production — it never modifies an existing bucket. |
 
 Most KV bucket settings (history, TTL, max bytes, replicas, storage tier) are mutable after creation, so `autoProvision: true` followed by a one-time `nats kv edit` is a perfectly valid bootstrap pattern.
 
@@ -76,7 +76,7 @@ rule-cli kv push rules/ --url nats://my-server:4222 --creds /path/to/user.creds
 rule-cli kv push sensors/ --dry-run
 ```
 
-If the bucket does not exist, `kv push` creates it with JetStream defaults (independent of the server's `autoProvision` setting).
+If the bucket does not exist, `kv push` creates it with JetStream defaults, and a 64 MiB maximum if the account requires a size (independent of the server's `autoProvision` setting).
 
 To go the other way, `rule-cli kv pull rules/` saves every key as `rules/<key>.yaml`, exactly as stored.
 
@@ -193,7 +193,7 @@ For the gateway feature, the inbound HTTP server registers a single catch-all ha
 1. Path is unknown → respond `404 Not Found` immediately (no body read, no queue enqueue).
 2. Path is known → read body, canonicalize headers, enqueue for worker processing.
 
-The check reads the same atomic rule set that `ReplaceHTTPRules` updates on each KV change, so newly added paths are live as soon as the rule is loaded, and removed paths start 404ing on the next request. There is no race between rule updates and in-flight requests.
+The check reads the same atomic rule set that `ReplaceKVRuleSet` updates on each KV change, so newly added paths are live as soon as the rule is loaded, and removed paths start 404ing on the next request. There is no race between rule updates and in-flight requests.
 
 Outbound rules (NATS trigger + HTTP action) are handled by the shared `SubscriptionManager`: new trigger subjects get consumers and subscriptions created automatically; removed subjects have their subscriptions torn down when no other key still references them.
 
@@ -221,7 +221,8 @@ If any rule under a key fails validation, the whole key is rejected and the prev
 You can also manage rules directly with the `nats` CLI:
 
 ```bash
-# Create the rules bucket
+# Create the rules bucket (add --max-bucket-size if the account requires a
+# maximum size, as Synadia Cloud does)
 nats kv add rules
 
 # Put a rule

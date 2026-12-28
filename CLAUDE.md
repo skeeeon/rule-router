@@ -37,7 +37,7 @@ go test ./internal/rule/...
 go test ./config/...
 
 # Run a single test by name
-go test ./internal/rule/... -run TestProcessorEvaluate
+go test ./internal/rule/... -run TestEvaluateCondition
 
 # Macro benchmark: real binary + real NATS, reports throughput and p50/p99
 # (flags and RR_* knobs documented at the top of bench/run.sh)

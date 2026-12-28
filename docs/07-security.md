@@ -61,7 +61,8 @@ This rule demonstrates a complete secure workflow: signature verification, repla
 First, we store the public keys of authorized users in a NATS KV store.
 
 ```bash
-# Create the access control bucket
+# Create the access control bucket (add --max-bucket-size if the account
+# requires a maximum size, as Synadia Cloud does)
 nats kv add access_control
 
 # Add an authorized user (Alice)
