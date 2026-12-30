@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Rule Router is a high-performance, rule-based messaging platform for NATS written in Go 1.26. It contains a unified binary with three selectable features, plus companion tools:
+Rule Router is a high-performance, rule-based messaging platform for NATS written in Go 1.27. It contains a unified binary with three selectable features, plus companion tools:
 
 - **rule-router** (`cmd/rule-router/`) — Unified binary with three features enabled via config (`features.router`, `features.gateway`, `features.scheduler`) or env vars (`RR_FEATURES_GATEWAY=true`):
   - **Router** (default) — NATS-to-NATS message routing with rule evaluation

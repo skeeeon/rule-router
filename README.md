@@ -201,7 +201,7 @@ Configuration files in `config/` and rules in `rules/` are mounted as volumes. R
 
 #### Prerequisites
 
-*   Go 1.26+
+*   Go 1.27+
 *   A running NATS Server with JetStream enabled.
 
 #### 1. Build the Binaries

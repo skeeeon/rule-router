@@ -46,7 +46,7 @@ Features are enabled via config (`features.router`, `features.gateway`, `feature
 
 ### Prerequisites
 
-*   Go 1.26+
+*   Go 1.27+
 *   NATS Server with JetStream enabled
 *   **JetStream streams must exist before starting `rule-router`**
 
