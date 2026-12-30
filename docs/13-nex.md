@@ -68,7 +68,8 @@ This was tested on a NATS server without authentication. On a node with a signin
 
 ## What to expect
 
-- **NATS must be reachable at startup.** The router gives up after 10 attempts, about 20 seconds, and exits. Nex restarts a service twice and removes it at the third exit, so about a minute without NATS at startup removes the workload. The count does not start again after a healthy run. Once connected, the router reconnects by itself and does not exit.
+- **The router waits for NATS.** If no server can be reached at startup, it keeps trying, at most 15 seconds apart, and does not exit. `workload ls` shows it as `running` while it waits; the log says `NATS is not reachable`.
+- **Other startup errors remove the workload.** Rejected credentials, a missing KV bucket or an account without streams make the router exit. Nex restarts a service twice and removes it at the third exit, and the count does not start again after a healthy run. Fix the cause, then start the workload again.
 - **A stop has 5 seconds.** Nex then kills the process. JetStream messages that were not acknowledged are delivered again. Core NATS messages in progress, and actions held by a [trailing throttle](./01-core-concepts.md#4-throttle), can be lost.
 - **Run one copy of the scheduler.** Copies share the work of JetStream rules, but each copy runs every cron job. `nex workload clone` without `--stop` leaves two copies. Core NATS rules also run once per copy unless they set `queue`.
 - **Ports belong to the node.** Nex does not map ports. Two copies on one node need different `RR_HTTP_SERVER_ADDRESS` and `RR_METRICS_ADDRESS` values. Metrics are off unless you set `RR_METRICS_ENABLED`.

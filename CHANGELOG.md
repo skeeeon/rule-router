@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Improvements
+- **`rule-router` waits for NATS at startup, and after a SIGHUP reload.** It used to exit after about 18 seconds without a server, which left the restart to a supervisor, and Nex stops restarting after the third exit. It now keeps trying, at most 15 seconds apart, and `/ready` returns `503` meanwhile. Rejected credentials and TLS errors still end startup after 10 attempts.
 - **`RR_KV_BUCKETS` sets the KV buckets** as a comma-separated list of names, so an instance that uses `{@kv...}` needs no config file. It replaces the file's list. A `keyFilter` still needs the file.
 - **A guide to running on Nex**, the NATS execution engine: [docs/13-nex.md](docs/13-nex.md).
 

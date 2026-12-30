@@ -27,7 +27,8 @@ const runStopTimeout = 30 * time.Second
 //
 // The createApp function is called on initial startup and each reload to
 // create a fresh application instance. If createApp returns an error on initial
-// startup, the process exits.
+// startup, the process exits. Its context ends when a shutdown signal arrives
+// before it has returned; it must then return promptly.
 //
 // The validate function, if non-nil, is called on each SIGHUP *before* the
 // running application is torn down. If it returns an error, the reload is
@@ -37,12 +38,12 @@ const runStopTimeout = 30 * time.Second
 //
 // Example usage:
 //
-//	createApp := func() (Application, error) {
-//	    return app.NewRouterApp(cfg, rulesPath)
+//	createApp := func(ctx context.Context) (Application, error) {
+//	    return app.NewRouterApp(ctx, cfg, rulesPath)
 //	}
 //	err := lifecycle.RunWithReload(createApp, validate, logger)
 func RunWithReload(
-	createApp func() (Application, error),
+	createApp func(context.Context) (Application, error),
 	validate func() error,
 	log *logger.Logger,
 ) error {
@@ -67,7 +68,13 @@ func RunWithReload(
 
 		// Create application instance
 		startTime := time.Now()
-		application, err := createApp()
+		application, stopped, err := startApp(createApp, shutdownSig)
+		if stopped && err != nil {
+			log.Info("shutdown signal received during startup - exiting", "startup", err)
+			signal.Stop(shutdownSig)
+			signal.Stop(reloadSig)
+			return nil
+		}
 		if err != nil {
 			// Cleanup signal handlers before returning
 			signal.Stop(shutdownSig)
@@ -187,5 +194,36 @@ func RunWithReload(
 
 		log.Info("reloading rules and re-establishing connections")
 		// Loop continues to reload
+	}
+}
+
+// startApp runs createApp, ending its context if a shutdown signal arrives
+// first: startup can wait for NATS without limit, and nothing else reads the
+// signal until it is over. stopped reports that a signal arrived. If the
+// application was created all the same, the signal goes back on the channel, so
+// the caller shuts it down the ordinary way.
+func startApp(createApp func(context.Context) (Application, error), shutdownSig chan os.Signal) (application Application, stopped bool, err error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		application, err = createApp(ctx)
+	}()
+
+	select {
+	case <-done:
+		return application, false, err
+	case sig := <-shutdownSig:
+		cancel()
+		<-done
+		if err == nil {
+			select {
+			case shutdownSig <- sig:
+			default: // a second signal is already waiting
+			}
+		}
+		return application, true, err
 	}
 }

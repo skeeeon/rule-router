@@ -186,14 +186,15 @@ func (b *AppBuilder) WithMetrics() *AppBuilder {
 	return b
 }
 
-// WithNATSBroker creates the NATS broker and initializes the KV cache.
-func (b *AppBuilder) WithNATSBroker() *AppBuilder {
+// WithNATSBroker creates the NATS broker and initializes the KV cache. It waits
+// for NATS to be reachable until startCtx ends.
+func (b *AppBuilder) WithNATSBroker(startCtx context.Context) *AppBuilder {
 	if b.err != nil {
 		return b
 	}
 	b.base.Logger.Info("connecting to NATS JetStream server", "urls", b.cfg.NATS.URLs)
 
-	b.base.Broker, b.err = broker.NewNATSBroker(b.cfg, b.base.Logger, b.base.Metrics)
+	b.base.Broker, b.err = broker.NewNATSBroker(startCtx, b.cfg, b.base.Logger, b.base.Metrics)
 	if b.err != nil {
 		b.err = fmt.Errorf("failed to create NATS broker: %w", b.err)
 		return b

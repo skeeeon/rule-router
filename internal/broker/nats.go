@@ -17,6 +17,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -49,15 +51,19 @@ const (
 	// Drain() can block indefinitely when the server is unreachable.
 	drainTimeout = 10 * time.Second
 
-	// initialConnectMaxAttempts / initialConnectRetryWait bound the retry loop
-	// around the *initial* NATS connect, so a server that is slow to come up
-	// (e.g. started alongside rule-router under docker-compose) doesn't crash the
-	// process on the first failure. Deliberately fixed rather than derived from
-	// Connection.MaxReconnects (default -1 = infinite, which would hang startup)
-	// or Connection.ReconnectWait (default 50ms, too short to bridge startup).
-	// ~18s of grace, then fail fast so a genuine misconfiguration still surfaces.
-	initialConnectMaxAttempts = 10
-	initialConnectRetryWait   = 2 * time.Second
+	// The first connect to a server that cannot be reached is retried until it
+	// answers: exiting would only leave the restart to a supervisor, and some
+	// (Nex) give up after a few. The wait doubles from initialConnectRetryWait
+	// up to initialConnectMaxWait.
+	initialConnectRetryWait = 2 * time.Second
+	initialConnectMaxWait   = 15 * time.Second
+
+	// initialConnectMaxRefusals bounds the other failures (rejected or
+	// unreadable credentials, TLS), which waiting rarely fixes, so that a
+	// misconfiguration still ends in an error. They are retried a few times,
+	// initialConnectRetryWait apart, because a server that is still starting or
+	// a credential that is being rotated can cause them too.
+	initialConnectMaxRefusals = 10
 )
 
 // NATSBroker connects to external NATS JetStream servers with KV support and local caching
@@ -105,8 +111,10 @@ type NATSBroker struct {
 	cancel context.CancelFunc
 }
 
-// NewNATSBroker creates a new NATS broker that connects to external NATS servers
-func NewNATSBroker(cfg *config.Config, log *logger.Logger, metrics *metrics.Metrics) (*NATSBroker, error) {
+// NewNATSBroker creates a new NATS broker that connects to external NATS servers.
+// It waits as long as no server can be reached. startCtx ends that wait; it does
+// not affect the broker once this returns.
+func NewNATSBroker(startCtx context.Context, cfg *config.Config, log *logger.Logger, metrics *metrics.Metrics) (*NATSBroker, error) {
 	// Create cancellable context for broker lifecycle management
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -127,7 +135,7 @@ func NewNATSBroker(cfg *config.Config, log *logger.Logger, metrics *metrics.Metr
 	broker.localKVCache.SetMetrics(metrics)
 
 	// Initialize NATS connection
-	if err := broker.initializeNATSConnection(); err != nil {
+	if err := broker.initializeNATSConnection(startCtx); err != nil {
 		cancel()
 		return nil, fmt.Errorf("failed to initialize NATS connection: %w", err)
 	}
@@ -678,8 +686,63 @@ func (b *NATSBroker) LocalKVCache() *rule.LocalKVCache {
 	return b.localKVCache
 }
 
+// connectWithRetry calls connect until it succeeds, startCtx ends, or it has
+// failed initialConnectMaxRefusals times for a reason other than an unreachable
+// server.
+func (b *NATSBroker) connectWithRetry(startCtx context.Context, connect func() (*nats.Conn, error)) (*nats.Conn, error) {
+	refusals := 0
+	unreachableWait := initialConnectRetryWait
+	for attempt := 1; ; attempt++ {
+		if err := startCtx.Err(); err != nil {
+			return nil, fmt.Errorf("stopped before NATS was reachable: %w", err)
+		}
+		nc, err := connect()
+		if err == nil {
+			return nc, nil
+		}
+
+		wait := initialConnectRetryWait
+		if isUnreachable(err) {
+			wait = unreachableWait
+			unreachableWait = min(2*unreachableWait, initialConnectMaxWait)
+			b.logger.Warn("NATS is not reachable, waiting for it",
+				"attempt", attempt,
+				"retryWait", wait,
+				"error", err)
+		} else {
+			refusals++
+			if refusals >= initialConnectMaxRefusals {
+				return nil, fmt.Errorf("NATS connect failed %d times: %w", refusals, err)
+			}
+			b.logger.Warn("NATS connect failed, retrying",
+				"failures", refusals,
+				"maxFailures", initialConnectMaxRefusals,
+				"retryWait", wait,
+				"error", err)
+		}
+
+		select {
+		case <-startCtx.Done():
+		case <-time.After(wait):
+		}
+	}
+}
+
+// isUnreachable reports whether a connect failed because no server answered,
+// rather than because one refused us or our own settings are wrong. A name that
+// does not resolve counts: under docker-compose a service has none until it runs.
+func isUnreachable(err error) bool {
+	if errors.Is(err, nats.ErrNoServers) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, io.EOF) {
+		return true
+	}
+	// crypto/tls also reports alerts as an OpError ("remote error"); those are
+	// refusals, so only the socket operations count.
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "read" || opErr.Op == "write")
+}
+
 // initializeNATSConnection establishes the core NATS connection and JetStream context
-func (b *NATSBroker) initializeNATSConnection() error {
+func (b *NATSBroker) initializeNATSConnection(startCtx context.Context) error {
 	b.logger.Info("establishing NATS connection", "urls", b.config.NATS.URLs)
 
 	natsOptions, err := b.buildNATSOptions()
@@ -693,29 +756,17 @@ func (b *NATSBroker) initializeNATSConnection() error {
 		"urlCount", len(b.config.NATS.URLs),
 		"urlString", urlString)
 
-	// Retry the initial connect a bounded number of times before giving up, so a
-	// NATS server that is slow to start doesn't crash-loop the process. Downstream
-	// setup (JetStream, ConnectedUrl) still sees a fully established connection.
-	for attempt := 1; ; attempt++ {
-		b.natsConn, err = nats.Connect(urlString, natsOptions...)
-		if err == nil {
-			break
-		}
-		if attempt >= initialConnectMaxAttempts {
-			return fmt.Errorf("failed to connect to NATS after %d attempts: urls=%v, authMethod=%s, tlsEnabled=%v, reconnectWait=%v: %w",
-				attempt,
-				b.config.NATS.URLs,
-				b.getAuthMethod(),
-				b.config.NATS.TLS.Enable,
-				b.config.NATS.Connection.ReconnectWait,
-				err)
-		}
-		b.logger.Warn("initial NATS connect failed, retrying",
-			"attempt", attempt,
-			"maxAttempts", initialConnectMaxAttempts,
-			"retryWait", initialConnectRetryWait,
-			"error", err)
-		time.Sleep(initialConnectRetryWait)
+	// Downstream setup (JetStream, ConnectedUrl) needs an established connection,
+	// so this waits here rather than use nats.RetryOnFailedConnect.
+	b.natsConn, err = b.connectWithRetry(startCtx, func() (*nats.Conn, error) {
+		return nats.Connect(urlString, natsOptions...)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to connect to NATS: urls=%v, authMethod=%s, tlsEnabled=%v: %w",
+			b.config.NATS.URLs,
+			b.getAuthMethod(),
+			b.config.NATS.TLS.Enable,
+			err)
 	}
 
 	connectedURL := b.natsConn.ConnectedUrl()

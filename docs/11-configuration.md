@@ -173,6 +173,8 @@ Watch the limit with `nats consumer info <stream> <consumer>`. If `Ack Pending` 
 | `maxReconnects` | int | `-1` | Reconnect attempts; `-1` = infinite. |
 | `reconnectWait` | duration | `50ms` | Delay between reconnect attempts. |
 
+Both apply once connected. At startup the router waits for as long as no server can be reached, trying again after 2 seconds and then at growing intervals of up to 15 seconds. Any other failure, such as rejected credentials or a TLS error, ends startup with an error after 10 attempts.
+
 ### `nats.publish` — action publishing
 
 Controls how NATS *actions* publish their output.

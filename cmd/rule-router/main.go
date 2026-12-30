@@ -54,13 +54,14 @@ func run() error {
 	}
 	appLogger.Info("rule-router starting", "version", version, "features", features)
 
-	// Create app factory function
-	createApp := func() (lifecycle.Application, error) {
+	// Create app factory function. startCtx ends when the process is told to stop
+	// during startup.
+	createApp := func(startCtx context.Context) (lifecycle.Application, error) {
 		// Build the common components using the builder
 		builder := app.NewAppBuilder(cfg, rulesPath).
 			WithLogger().
 			WithMetrics().
-			WithNATSBroker()
+			WithNATSBroker(startCtx)
 
 		// Choose rule loading strategy: KV-based or file-based
 		if cfg.KV.Rules.Enabled {
@@ -103,7 +104,7 @@ func run() error {
 
 		// Wait for KV rules to sync after all callbacks are registered
 		if cfg.KV.Rules.Enabled && baseApp.RuleKVManager != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(startCtx, 60*time.Second)
 			defer cancel()
 			if err := baseApp.RuleKVManager.WaitReady(ctx); err != nil {
 				return nil, fmt.Errorf("timeout waiting for initial KV rule sync: %w", err)
