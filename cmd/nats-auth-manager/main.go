@@ -72,6 +72,11 @@ func run() error {
 
 	appLogger.Info("nats-auth-manager starting", "version", version)
 
+	// Trapped before connecting, because that can wait for NATS without limit
+	// and a signal has to end the wait.
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
 	// Initialize metrics
 	var metrics *authmgr.Metrics
 	var metricsServer *http.Server
@@ -104,8 +109,12 @@ func run() error {
 	}
 
 	// Connect to NATS
-	natsClient, err := authmgr.NewNATSClient(&cfg.NATS, &cfg.Storage, appLogger)
+	natsClient, err := authmgr.NewNATSClient(ctx, &cfg.NATS, &cfg.Storage, appLogger)
 	if err != nil {
+		if ctx.Err() != nil {
+			appLogger.Info("shutdown signal received during startup - exiting", "startup", err)
+			return nil
+		}
 		return fmt.Errorf("failed to create NATS client: %w", err)
 	}
 	defer natsClient.Close()
@@ -138,9 +147,7 @@ func run() error {
 		"kvBucket", cfg.Storage.Bucket)
 
 	// Wait for shutdown signal
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
+	<-ctx.Done()
 
 	appLogger.Info("shutdown signal received, stopping...")
 

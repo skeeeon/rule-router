@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nats.go/micro"
 	"rule-router/internal/logger"
+	"rule-router/internal/natsconnect"
 	"rule-router/internal/natsservice"
 )
 
@@ -43,8 +44,10 @@ type NATSClient struct {
 	config  *NATSConfig
 }
 
-// NewNATSClient creates a NATS client and opens KV bucket
-func NewNATSClient(cfg *NATSConfig, storageConfig *StorageConfig, log *logger.Logger) (*NATSClient, error) {
+// NewNATSClient creates a NATS client and opens KV bucket. It waits as long as no
+// server can be reached. startCtx ends that wait; it does not affect the client
+// once this returns.
+func NewNATSClient(startCtx context.Context, cfg *NATSConfig, storageConfig *StorageConfig, log *logger.Logger) (*NATSClient, error) {
 	log = log.With("component", "auth-manager")
 	log.Info("connecting to NATS", "urls", cfg.URLs)
 
@@ -56,7 +59,7 @@ func NewNATSClient(cfg *NATSConfig, storageConfig *StorageConfig, log *logger.Lo
 
 	// Connect to NATS
 	urlString := strings.Join(cfg.URLs, ",")
-	nc, err := nats.Connect(urlString, opts...)
+	nc, err := natsconnect.Connect(startCtx, log, urlString, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
 	}
@@ -72,7 +75,7 @@ func NewNATSClient(cfg *NATSConfig, storageConfig *StorageConfig, log *logger.Lo
 	}
 
 	// Open KV bucket (must exist - fail fast if not)
-	ctx, cancel := context.WithTimeout(context.Background(), natsKVOperationTimeout)
+	ctx, cancel := context.WithTimeout(startCtx, natsKVOperationTimeout)
 	defer cancel()
 
 	kv, err := js.KeyValue(ctx, storageConfig.Bucket)

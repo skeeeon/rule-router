@@ -213,6 +213,10 @@ Keys that appear in the config file can be overridden with `AUTH_MGR_`-prefixed 
 - `--config` — config file path (default `config/auth-manager.yaml`)
 - `--version` — print the version and exit
 
+### Startup
+
+The manager waits for as long as no NATS server can be reached, trying again at most 15 seconds apart. It fetches no tokens until it is connected. Rejected credentials and TLS errors end startup with an error after 10 attempts, and a missing KV bucket ends it at once.
+
 ## Token Access Patterns
 
 Tokens are stored in NATS KV using the `kvKey` from provider configuration. The value is the bare token string (the OAuth2 access token, or the value at `tokenPath`), not a JSON document. Access them in rules using:

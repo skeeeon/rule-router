@@ -17,8 +17,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +27,7 @@ import (
 	"rule-router/config"
 	"rule-router/internal/logger"
 	"rule-router/internal/metrics"
+	"rule-router/internal/natsconnect"
 	"rule-router/internal/rule"
 )
 
@@ -50,20 +49,6 @@ const (
 	// publishes to drain before forcibly closing on shutdown. Without this,
 	// Drain() can block indefinitely when the server is unreachable.
 	drainTimeout = 10 * time.Second
-
-	// The first connect to a server that cannot be reached is retried until it
-	// answers: exiting would only leave the restart to a supervisor, and some
-	// (Nex) give up after a few. The wait doubles from initialConnectRetryWait
-	// up to initialConnectMaxWait.
-	initialConnectRetryWait = 2 * time.Second
-	initialConnectMaxWait   = 15 * time.Second
-
-	// initialConnectMaxRefusals bounds the other failures (rejected or
-	// unreadable credentials, TLS), which waiting rarely fixes, so that a
-	// misconfiguration still ends in an error. They are retried a few times,
-	// initialConnectRetryWait apart, because a server that is still starting or
-	// a credential that is being rotated can cause them too.
-	initialConnectMaxRefusals = 10
 )
 
 // NATSBroker connects to external NATS JetStream servers with KV support and local caching
@@ -686,61 +671,6 @@ func (b *NATSBroker) LocalKVCache() *rule.LocalKVCache {
 	return b.localKVCache
 }
 
-// connectWithRetry calls connect until it succeeds, startCtx ends, or it has
-// failed initialConnectMaxRefusals times for a reason other than an unreachable
-// server.
-func (b *NATSBroker) connectWithRetry(startCtx context.Context, connect func() (*nats.Conn, error)) (*nats.Conn, error) {
-	refusals := 0
-	unreachableWait := initialConnectRetryWait
-	for attempt := 1; ; attempt++ {
-		if err := startCtx.Err(); err != nil {
-			return nil, fmt.Errorf("stopped before NATS was reachable: %w", err)
-		}
-		nc, err := connect()
-		if err == nil {
-			return nc, nil
-		}
-
-		wait := initialConnectRetryWait
-		if isUnreachable(err) {
-			wait = unreachableWait
-			unreachableWait = min(2*unreachableWait, initialConnectMaxWait)
-			b.logger.Warn("NATS is not reachable, waiting for it",
-				"attempt", attempt,
-				"retryWait", wait,
-				"error", err)
-		} else {
-			refusals++
-			if refusals >= initialConnectMaxRefusals {
-				return nil, fmt.Errorf("NATS connect failed %d times: %w", refusals, err)
-			}
-			b.logger.Warn("NATS connect failed, retrying",
-				"failures", refusals,
-				"maxFailures", initialConnectMaxRefusals,
-				"retryWait", wait,
-				"error", err)
-		}
-
-		select {
-		case <-startCtx.Done():
-		case <-time.After(wait):
-		}
-	}
-}
-
-// isUnreachable reports whether a connect failed because no server answered,
-// rather than because one refused us or our own settings are wrong. A name that
-// does not resolve counts: under docker-compose a service has none until it runs.
-func isUnreachable(err error) bool {
-	if errors.Is(err, nats.ErrNoServers) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, io.EOF) {
-		return true
-	}
-	// crypto/tls also reports alerts as an OpError ("remote error"); those are
-	// refusals, so only the socket operations count.
-	var opErr *net.OpError
-	return errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "read" || opErr.Op == "write")
-}
-
 // initializeNATSConnection establishes the core NATS connection and JetStream context
 func (b *NATSBroker) initializeNATSConnection(startCtx context.Context) error {
 	b.logger.Info("establishing NATS connection", "urls", b.config.NATS.URLs)
@@ -758,9 +688,7 @@ func (b *NATSBroker) initializeNATSConnection(startCtx context.Context) error {
 
 	// Downstream setup (JetStream, ConnectedUrl) needs an established connection,
 	// so this waits here rather than use nats.RetryOnFailedConnect.
-	b.natsConn, err = b.connectWithRetry(startCtx, func() (*nats.Conn, error) {
-		return nats.Connect(urlString, natsOptions...)
-	})
+	b.natsConn, err = natsconnect.Connect(startCtx, b.logger, urlString, natsOptions...)
 	if err != nil {
 		return fmt.Errorf("failed to connect to NATS: urls=%v, authMethod=%s, tlsEnabled=%v: %w",
 			b.config.NATS.URLs,

@@ -1,4 +1,4 @@
-package broker
+package natsconnect
 
 import (
 	"context"
@@ -45,13 +45,13 @@ func TestIsUnreachable(t *testing.T) {
 
 // synctest's fake clock makes hours of waiting instant.
 func TestConnectWithRetry(t *testing.T) {
-	b := &NATSBroker{logger: logger.NewNop()}
+	log := logger.NewNop()
 
 	t.Run("waits hours for an unreachable server", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			start, conn := time.Now(), &nats.Conn{}
 			attempts := 0
-			nc, err := b.connectWithRetry(t.Context(), func() (*nats.Conn, error) {
+			nc, err := connectWithRetry(t.Context(), log, func() (*nats.Conn, error) {
 				attempts++
 				if time.Since(start) < 3*time.Hour {
 					return nil, nats.ErrNoServers
@@ -61,10 +61,10 @@ func TestConnectWithRetry(t *testing.T) {
 			if err != nil || nc != conn {
 				t.Fatalf("connectWithRetry() = %v, %v", nc, err)
 			}
-			if late := time.Since(start) - 3*time.Hour; late > initialConnectMaxWait {
+			if late := time.Since(start) - 3*time.Hour; late > maxWait {
 				t.Errorf("connected %v after the server came up", late)
 			}
-			if limit := int(3*time.Hour/initialConnectMaxWait) + 10; attempts > limit {
+			if limit := int(3*time.Hour/maxWait) + 10; attempts > limit {
 				t.Errorf("%d attempts, want at most %d: the wait does not grow", attempts, limit)
 			}
 		})
@@ -73,14 +73,14 @@ func TestConnectWithRetry(t *testing.T) {
 	t.Run("gives up on refusals, however long it waited before", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			attempts := 0
-			_, err := b.connectWithRetry(t.Context(), func() (*nats.Conn, error) {
+			_, err := connectWithRetry(t.Context(), log, func() (*nats.Conn, error) {
 				attempts++
 				if attempts <= 50 {
 					return nil, nats.ErrNoServers
 				}
 				return nil, nats.ErrAuthorization
 			})
-			if !errors.Is(err, nats.ErrAuthorization) || attempts != 50+initialConnectMaxRefusals {
+			if !errors.Is(err, nats.ErrAuthorization) || attempts != 50+maxRefusals {
 				t.Errorf("err = %v after %d attempts", err, attempts)
 			}
 		})
@@ -91,7 +91,7 @@ func TestConnectWithRetry(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			time.AfterFunc(time.Hour, cancel)
 			start := time.Now()
-			_, err := b.connectWithRetry(ctx, func() (*nats.Conn, error) { return nil, nats.ErrNoServers })
+			_, err := connectWithRetry(ctx, log, func() (*nats.Conn, error) { return nil, nats.ErrNoServers })
 			if !errors.Is(err, context.Canceled) || time.Since(start) != time.Hour {
 				t.Errorf("err = %v after %v", err, time.Since(start))
 			}
