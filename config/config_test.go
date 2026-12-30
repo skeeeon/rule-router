@@ -889,6 +889,43 @@ func TestLoad_EnvWithoutFile(t *testing.T) {
 	}
 }
 
+// RR_KV_BUCKETS is a comma-separated list of names, each watching all keys. It
+// replaces the file's list, and an empty name is refused, not skipped.
+func TestLoad_KVBucketsEnv(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	yaml := "kv:\n  enabled: true\n  buckets:\n    - name: from_file\n      keyFilter: \"a.>\"\n"
+	if err := os.WriteFile(file, []byte(yaml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+
+	tests := []struct {
+		name, path, env string
+		want            []KVBucketConfig
+		wantErr         bool
+	}{
+		{"one name", missing, "tokens", []KVBucketConfig{{"tokens", ">"}}, false},
+		{"several names", missing, "tokens, device_status", []KVBucketConfig{{"tokens", ">"}, {"device_status", ">"}}, false},
+		{"replaces the file", file, "tokens", []KVBucketConfig{{"tokens", ">"}}, false},
+		{"empty leaves the file", file, "", []KVBucketConfig{{"from_file", "a.>"}}, false},
+		{"empty name", missing, "tokens,", nil, true},
+		{"repeated name", missing, "tokens,tokens", nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("RR_KV_ENABLED", "true")
+			t.Setenv("RR_KV_BUCKETS", tt.env)
+			cfg, err := Load(tt.path)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && !slices.Equal(cfg.KV.Buckets, tt.want) {
+				t.Errorf("buckets = %+v, want %+v", cfg.KV.Buckets, tt.want)
+			}
+		})
+	}
+}
+
 // A setting without a mapstructure tag would get no variable, silently.
 func TestSettingKeys(t *testing.T) {
 	keys := settingKeys(reflect.TypeFor[Config](), "")
@@ -897,7 +934,7 @@ func TestSettingKeys(t *testing.T) {
 			t.Errorf("setting with no mapstructure tag: %q", key)
 		}
 	}
-	if len(keys) < 50 || slices.Contains(keys, "kv.buckets") {
+	if len(keys) < 50 || !slices.Contains(keys, "kv.buckets") {
 		t.Errorf("unexpected keys (%d): %v", len(keys), keys)
 	}
 }

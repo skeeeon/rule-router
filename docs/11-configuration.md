@@ -29,12 +29,13 @@ The config file is **optional**: if `config/rule-router.yaml` doesn't exist, the
 
 ### Environment variable overrides
 
-Every setting has an environment variable, whether or not the key is in the file: `RR_`, then the key in upper case with `.` replaced by `_`. An empty variable is ignored. The exception is `kv.buckets`, a list of objects, which is set in the file.
+Every setting has an environment variable, whether or not the key is in the file: `RR_`, then the key in upper case with `.` replaced by `_`. An empty variable is ignored. `RR_KV_BUCKETS` takes bucket names only and replaces the file's list; a `keyFilter` needs the file.
 
 ```bash
 RR_CODE=RR-01
 RR_FEATURES_GATEWAY=true
 RR_NATS_URLS="nats://a:4222,nats://b:4222"   # comma-separated → slice
+RR_KV_BUCKETS="device_status,customer_data"  # names only, each watching all keys
 RR_LOGGING_LEVEL=debug
 RR_METRICS_ADDRESS=":9090"
 RR_NATS_CONSUMERS_ACKWAITTIMEOUT=45s

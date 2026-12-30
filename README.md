@@ -65,6 +65,7 @@ Detailed documentation on the rule engine's features can be found in the `docs/`
 *   **[10 - Troubleshooting](./docs/10-troubleshooting.md)**: Common failure modes and how to diagnose them.
 *   **[11 - Configuration Reference](./docs/11-configuration.md)**: Every config section, field, default, and validation bound.
 *   **[12 - Metrics & Observability](./docs/12-observability.md)**: Full Prometheus metric catalogue, health checks, NATS service discovery, example queries and alerts.
+*   **[13 - Running on Nex](./docs/13-nex.md)**: Deploy the router as a workload on the NATS execution engine.
 *   **[Rule Builder Web UI](./web/README.md)**: A YAML editor for rules with suggestions, a live test beside it, and NATS KV push/pull.
 *   **[Docker Deployment](#quick-start)**: Docker Compose setup for local development and deployment.
 

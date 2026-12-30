@@ -354,8 +354,9 @@ type VerificationConfig struct {
 }
 
 // settingKeys lists the dotted key of every setting in t that one environment
-// variable can hold: scalars and string lists. A list of objects (kv.buckets)
-// has no such form and comes from the file only.
+// variable can hold: scalars, string lists, and kv.buckets, whose entries may
+// be plain names (kvBucketDecodeHook). Any other list of objects has no such
+// form and would come from the file only.
 func settingKeys(t reflect.Type, prefix string) []string {
 	var keys []string
 	for i := range t.NumField() {
@@ -364,7 +365,8 @@ func settingKeys(t reflect.Type, prefix string) []string {
 		switch {
 		case field.Type.Kind() == reflect.Struct:
 			keys = append(keys, settingKeys(field.Type, key+".")...)
-		case field.Type.Kind() == reflect.Slice && field.Type.Elem().Kind() == reflect.Struct:
+		case field.Type.Kind() == reflect.Slice && field.Type.Elem().Kind() == reflect.Struct &&
+			field.Type.Elem() != reflect.TypeFor[KVBucketConfig]():
 		default:
 			keys = append(keys, key)
 		}
@@ -787,9 +789,18 @@ func validateConfig(cfg *Config) error {
 
 // kvBucketDecodeHook returns a mapstructure decode hook that allows KV buckets
 // to be specified as plain strings (converted to KVBucketConfig with default filter)
-// or as objects with name and optional keyFilter.
+// or as objects with name and optional keyFilter. A single string for the whole
+// list is RR_KV_BUCKETS: comma-separated names. Splitting it here is needed
+// because StringToSliceHookFunc only splits into a []string.
 func kvBucketDecodeHook() mapstructure.DecodeHookFuncType {
 	return func(from reflect.Type, to reflect.Type, data any) (any, error) {
+		if to == reflect.TypeFor[[]KVBucketConfig]() && from.Kind() == reflect.String {
+			names := strings.Split(data.(string), ",")
+			for i := range names {
+				names[i] = strings.TrimSpace(names[i])
+			}
+			return names, nil
+		}
 		if to != reflect.TypeOf(KVBucketConfig{}) {
 			return data, nil
 		}

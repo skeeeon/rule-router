@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Improvements
+- **`RR_KV_BUCKETS` sets the KV buckets** as a comma-separated list of names, so an instance that uses `{@kv...}` needs no config file. It replaces the file's list. A `keyFilter` still needs the file.
+- **A guide to running on Nex**, the NATS execution engine: [docs/13-nex.md](docs/13-nex.md).
+
 ## [0.29.0] - 2026-12-27
 
 ### Improvements
