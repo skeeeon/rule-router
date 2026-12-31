@@ -2,8 +2,12 @@
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-31
+
+**This is a release candidate, for testing.** The programs work as in v0.30.0, and there is nothing to do. Only bug fixes go in between it and 1.0.0. The `latest` images stay on v0.30.0. Please [report what breaks](https://github.com/skeeeon/rule-router/issues).
+
 ### Documentation
-- **What 1.0 will keep stable** is written down in [docs/14-stability.md](https://github.com/skeeeon/rule-router/blob/main/docs/14-stability.md).
+- **What 1.0 keeps stable** is written down in [docs/14-stability.md](https://github.com/skeeeon/rule-router/blob/main/docs/14-stability.md).
 - **A trailing throttle loses an action that still fails after its retries.** That is not new, but the docs only named a crash. Alert on `throttle_deferred_total{outcome="error"}`.
 
 ## [0.30.0] - 2026-12-29
@@ -445,6 +449,7 @@
 - Signature verification
 - Rule-cli utility
 
+[1.0.0-rc.1]: https://github.com/skeeeon/rule-router/releases/tag/v1.0.0-rc.1
 [0.30.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.30.0
 [0.29.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.29.0
 [0.28.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.28.0
