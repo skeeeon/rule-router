@@ -109,6 +109,9 @@ release:
   github:
     owner: skeeeon 
     name: rule-router  # Replace with your repo name
+  # A tag with a suffix (v1.0.0-rc.1) is a GitHub prerelease. Without this it
+  # becomes the "Latest" download.
+  prerelease: auto
   
   # Release notes template
   header: |
