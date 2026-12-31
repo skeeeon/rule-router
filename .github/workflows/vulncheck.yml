@@ -1,0 +1,23 @@
+name: Vulnerability scan
+
+# Known vulnerabilities in code this program calls, in its dependencies and in
+# the Go standard library it is built with. Weekly, because most are published while
+# nobody is pushing; ci.yml scans each push. A red scheduled run usually means:
+# release again on the newest Go, or raise a dependency.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
