@@ -120,6 +120,7 @@ When an outbound HTTP action runs out of retries:
 - For gateway outbound rules (NATS-triggered), the message is NACKed and JetStream redelivers per the stream's policy. The action will be retried as a new delivery, restarting the in-action retry budget. Other actions on the same message still run, and the ones that succeeded fire again on redelivery. A repeated JetStream publish is dropped by the output stream as a duplicate (see [Duplicate publishes](./11-configuration.md#duplicate-publishes)); a repeated HTTP call is not.
 - A 4xx other than 408/429 is never retried. If every failed action on the message failed that way, the message is terminated instead of redelivered (`"redeliver": false` on the `failed to process message` log line).
 - For scheduler rules, exhaustion is terminal for that firing — the next cron tick is a fresh attempt.
+- For an action with a `mode: trailing` throttle, exhaustion loses the action. Its message was ACKed when the window opened, so nothing redelivers it (see [Trailing mode](./01-core-concepts.md#trailing-mode)).
 
 Common causes:
 - The retry policy outlasts its deadline — `nats.consumers.ackWaitTimeout` (default `30s`) for a JetStream-triggered rule, 30 seconds for a core-mode trigger, 10 seconds per action for a schedule rule. Remaining attempts are abandoned with `context cancelled during retry`.

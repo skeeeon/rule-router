@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Documentation
+- **What 1.0 will keep stable** is written down in [docs/14-stability.md](https://github.com/skeeeon/rule-router/blob/main/docs/14-stability.md).
+- **A trailing throttle loses an action that still fails after its retries.** That is not new, but the docs only named a crash. Alert on `throttle_deferred_total{outcome="error"}`.
+
 ## [0.30.0] - 2026-12-29
 
 ### Improvements
