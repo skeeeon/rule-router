@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-31
+
+**Check your rules before you upgrade.** The router now refuses a rule that `rule-cli lint` refuses. For files, run `rule-cli lint --rules rules`: a router with a bad file does not start, and names the mistake. For the KV rule store, run `rule-cli kv pull rules/`, then the same `lint`: a bad key stops running at the upgrade. Rules pushed with `rule-cli kv push` from v0.28.0 or later are already checked.
+
+This is a release candidate, for testing. Only bug fixes go in between it and 1.0.0. The `latest` images stay on v0.30.0. Please [report what breaks](https://github.com/skeeeon/rule-router/issues).
+
+### Breaking changes
+- **The router refuses a misspelled or unknown key in a rule.** It used to ignore it, so `condtions:` left a rule with no conditions, and it fired on every message. It also refuses `recent` without a unit, and `in` or `not_in` without a list, which gave the same answer for every message.
+- **An older router refuses a rule that uses a newer field**, from this version on. Upgrade the router first.
+
+### Improvements
+- **`rules_rejected`** is the number of keys in the KV rule bucket whose newest version was refused. [Alert on it](https://github.com/skeeeon/rule-router/blob/main/docs/12-observability.md#example-alerts): a router that restarts runs nothing for such a key, and the rest keep working.
+
+### Fixes
+- **The log no longer says a refused KV key keeps its previous rules when it has none.** `stillRunning` says `the previous version` or `nothing`.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 **This is a release candidate, for testing.** The programs work as in v0.30.0, and there is nothing to do. Only bug fixes go in between it and 1.0.0. The `latest` images stay on v0.30.0. Please [report what breaks](https://github.com/skeeeon/rule-router/issues).
@@ -449,6 +465,7 @@
 - Signature verification
 - Rule-cli utility
 
+[1.0.0-rc.2]: https://github.com/skeeeon/rule-router/releases/tag/v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/skeeeon/rule-router/releases/tag/v1.0.0-rc.1
 [0.30.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.30.0
 [0.29.0]: https://github.com/skeeeon/rule-router/releases/tag/v0.29.0
