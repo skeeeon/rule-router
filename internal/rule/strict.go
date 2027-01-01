@@ -15,13 +15,11 @@ import (
 // unknownKey is how the YAML decoder words a misspelled key.
 var unknownKey = regexp.MustCompile(`field (\S+) not found in type \S+`)
 
-// CheckStrict reports mistakes the loader accepts but that make a rule behave
-// differently from how it reads: a misspelled key is ignored (`condtions:`
-// leaves a rule with no conditions at all), and some condition values can never
-// match. The loader stays lenient so that a router already running such a file
-// still starts; the tools people write rules with (`rule-cli lint`, `kv push`
-// and the web builder) call this as well as the loader.
-func CheckStrict(data []byte) error {
+// checkStrict refuses mistakes that would make a rule behave differently from
+// how it reads: YAML ignores a misspelled key, so `condtions:` would leave a
+// rule with no conditions and it would fire on every message, and some condition
+// values can never match.
+func checkStrict(data []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 

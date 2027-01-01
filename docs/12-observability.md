@@ -68,6 +68,7 @@ Types: **C** = Counter, **G** = Gauge, **H** = Histogram. "Feature" indicates wh
 | `messages_total` | C | `status` = `received` \| `processed` \| `error` | router, gateway | Messages handled, by outcome. |
 | `rule_matches_total` | C | `trigger` = NATS subject \| HTTP path \| `schedule:<cron>` | all | Rule matches by trigger, counted once per action a matching rule produces — a `forEach` fan-out of N counts N. Rules sharing a trigger aggregate together (there is no per-rule name). |
 | `rules_active` | G | — | all | Number of rules currently loaded, across all triggers (updates on reload and on KV rule changes). |
+| `rules_rejected` | G | — | all | Number of keys in the KV rule bucket whose newest version was refused. Above 0, a rule is out of date or not running ([KV Rule Store](./08-kv-rule-store.md#when-a-key-is-refused)). |
 | `actions_total` | C | `status` = `success` \| `error` \| `skipped` | all | Actions executed, by outcome. `skipped` = an HTTP action matched on the router but `features.gateway` is disabled, so nothing executed it. |
 | `actions_by_type_total` | C | `type` = `templated` \| `passthrough` \| `merge` | all | Actions by payload mode. |
 | `action_publish_failures_total` | C | — | all | NATS publish failures for actions. The scheduler also counts failed HTTP actions and recovered job panics here. |
@@ -236,6 +237,13 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "rule-router lost its NATS connection"
+
+      - alert: RuleRouterRulesRejected
+        expr: rules_rejected > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "rule-router refused a rule in the KV bucket; the log names the key"
 
       - alert: RuleRouterNATSAsyncErrors
         expr: increase(nats_async_errors_total[5m]) > 0

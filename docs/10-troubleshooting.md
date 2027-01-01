@@ -27,7 +27,7 @@ Common mistakes:
 NATS triggers in the default JetStream mode require a stream that captures the trigger subject (`mode: core` and `reply: true` triggers do not). A missing stream does not leave a silently dead rule — it is rejected:
 
 - **File-based rules:** startup fails — `stream validation failed: cannot map N subject(s) to streams` (router), or `no stream found for subject` (a gateway outbound rule) — and the error lists the available stream filters.
-- **KV rule store:** the whole key is rejected (`stream validation failed, rejecting all rules for this key`, error `no stream found for trigger subject ...`) and that key's previous rules stay in effect.
+- **KV rule store:** the whole key is rejected (`stream validation failed, rejecting all rules for this key`, error `no stream found for trigger subject ...`) and `rules_rejected` counts it. A running router keeps the key's previous rules, and a restarted one runs none ([When a key is refused](./08-kv-rule-store.md#when-a-key-is-refused)).
 
 ```bash
 nats stream ls

@@ -3,15 +3,18 @@ package broker
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"rule-router/config"
 	"rule-router/internal/logger"
+	"rule-router/internal/metrics"
 	"rule-router/internal/rule"
 )
 
@@ -317,6 +320,63 @@ func TestRuleKVManager_PutWithEnvRefKeepsPreviousRules(t *testing.T) {
 	if p := got[0].Action.NATS.Payload; p != "{}" {
 		t.Fatalf("payload = %q, want the previous rule's %q", p, "{}")
 	}
+}
+
+// TestRuleKVManager_RejectedKeyIsReported pins what the log line and the
+// rules_rejected metric say about a refused key: a running router keeps its
+// previous version, a restarted one has nothing, and a fix or a delete clears it.
+func TestRuleKVManager_RejectedKeyIsReported(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	met, err := metrics.NewMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRejected := func(step string, want float64) {
+		t.Helper()
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range families {
+			if f.GetName() == "rules_rejected" {
+				if got := f.GetMetric()[0].GetGauge().GetValue(); got != want {
+					t.Errorf("%s: rules_rejected = %v, want %v", step, got, want)
+				}
+				return
+			}
+		}
+		t.Fatal("rules_rejected not exported")
+	}
+	typo := []byte(strings.Replace(scheduleRuleYAML, "  action:", "  condtions: {operator: and}\n  action:", 1))
+
+	m, _ := newScheduleTestManager()
+	m.broker.metrics = met
+	m.handleRulePut("jobs", []byte(scheduleRuleYAML), 1)
+	assertRejected("valid", 0)
+
+	m.handleRulePut("jobs", typo, 2)
+	assertRejected("misspelled", 1)
+	if n := len(m.processor.ScheduleRules()); n != 1 {
+		t.Errorf("a running router holds %d rules, want the previous 1", n)
+	}
+	if got := m.reject("jobs"); got != "the previous version" {
+		t.Errorf("still running = %q", got)
+	}
+	m.handleRulePut("jobs", []byte(scheduleRuleYAML), 3)
+	assertRejected("fixed", 0)
+
+	restarted, _ := newScheduleTestManager()
+	restarted.broker.metrics = met
+	restarted.handleRulePut("jobs", typo, 2)
+	assertRejected("after a restart", 1)
+	if n := len(restarted.processor.ScheduleRules()); n != 0 {
+		t.Errorf("a restarted router runs %d rules from a refused key", n)
+	}
+	if got := restarted.reject("jobs"); got != "nothing" {
+		t.Errorf("still running = %q", got)
+	}
+	restarted.handleRuleDelete("jobs")
+	assertRejected("deleted", 0)
 }
 
 // TestRuleKVManager_PutStopsUnusedSubscriptions pins that editing a rule's

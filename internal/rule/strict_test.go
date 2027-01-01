@@ -3,7 +3,18 @@ package rule
 import (
 	"strings"
 	"testing"
+
+	"rule-router/internal/logger"
 )
+
+// The loader runs these checks, so the router refuses what lint refuses.
+func TestLoaderRefusesMisspelledKey(t *testing.T) {
+	_, err := NewLoader(logger.NewNop(), nil).ParseAndValidateYAML([]byte(
+		"- trigger: {nats: {subject: a}}\n  condtions: {operator: and}\n  action: {nats: {subject: out, payload: '{}'}}\n"), "door")
+	if err == nil || !strings.Contains(err.Error(), `door: `) || !strings.Contains(err.Error(), `unknown key "condtions"`) {
+		t.Fatalf("error = %v, want it to name the source and the key", err)
+	}
+}
 
 func TestCheckStrict(t *testing.T) {
 	const action = "  action: {nats: {subject: out, payload: '{}'}}\n"
@@ -29,7 +40,7 @@ func TestCheckStrict(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := CheckStrict([]byte(tt.yaml))
+			err := checkStrict([]byte(tt.yaml))
 			switch {
 			case tt.wantErr == "" && err != nil:
 				t.Fatalf("unexpected error: %v", err)

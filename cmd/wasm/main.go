@@ -247,9 +247,6 @@ func validateRules(_ js.Value, args []js.Value) any {
 	if _, err := loader.ParseAndValidateYAML(data, "this file"); err != nil {
 		return err.Error()
 	}
-	if err := rule.CheckStrict(data); err != nil {
-		return err.Error()
-	}
 	return ""
 }
 

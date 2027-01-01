@@ -191,9 +191,6 @@ func runKVPush(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("validation failed for %s: %w", file, err)
 		}
-		if err := rule.CheckStrict(data); err != nil {
-			return fmt.Errorf("validation failed for %s: %w", file, err)
-		}
 
 		pushList = append(pushList, fileToPush{path: file, key: key, data: data})
 	}

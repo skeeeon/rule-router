@@ -199,18 +199,27 @@ Outbound rules (NATS trigger + HTTP action) are handled by the shared `Subscript
 
 ### Stream Refresh
 
-On every KV update the application refreshes its JetStream stream list to pick up any newly created streams, then checks that each JetStream NATS trigger subject is covered by a stream. If one is not, **every rule under that key is rejected** (`stream validation failed, rejecting all rules for this key`) and the key's previous rules stay in effect. Create the stream, then push the key again. Core-transport triggers (`mode: core`, `reply: true`) need no stream and are not checked. Action subjects are only warned about, so an action may publish to a subject whose stream you create later.
+On every KV update the application refreshes its JetStream stream list to pick up any newly created streams, then checks that each JetStream NATS trigger subject is covered by a stream. If one is not, **every rule under that key is rejected** (`stream validation failed, rejecting all rules for this key`) and the key is [refused](#when-a-key-is-refused). Create the stream, then push the key again. Core-transport triggers (`mode: core`, `reply: true`) need no stream and are not checked. Action subjects are only warned about, so an action may publish to a subject whose stream you create later.
 
 ### Validation
 
 Rules pushed to KV go through the same validation pipeline as file-based rules:
-- YAML parsing
+- YAML parsing, which refuses a misspelled or unknown key
 - Environment variable check: a KV rule may not use `${VAR_NAME}` (see below)
 - Structural validation (trigger, conditions, action)
 - KV field validation
 - Stream subject validation
 
-If any rule under a key fails validation, the whole key is rejected and the previous rules for that key are preserved.
+If any rule under a key fails validation, the whole key is refused. Every other key keeps working.
+
+#### When a key is refused
+
+A running router keeps the key's previous rules. **A router that starts or reloads afterwards runs nothing for that key**, because the bucket holds only the refused version. The router still starts, and `/ready` still returns `200`, so that one bad key does not stop the rest.
+
+- The metric `rules_rejected` is the number of refused keys. [Alert on it](./12-observability.md#example-alerts).
+- The log line names the key and the mistake, and `stillRunning` says `the previous version` or `nothing`.
+
+Fix the rule and push it again, or delete the key. `rule-cli kv push` makes the same checks except the stream check, so a rule pushed with it is refused before it reaches the bucket.
 
 **No `${VAR}` in KV rules.** File rules expand `${VAR}` from the router's environment; KV rules do not, because anyone who can write to the rule bucket could otherwise read that whole environment. A KV rule that uses `${...}` in a field that file rules would expand is rejected, and the error names the variable and the field (see [Environment Variables](./01-core-concepts.md#file-rules-only)). `rule-cli kv push` runs the same check, so the push fails locally before anything is uploaded. For a secret, store it in a KV bucket and reference it as `{@kv.bucket.key}` — that works in `hmac.secret` and in templated action fields (URL, method, payload, headers). A `{@kv...}` value is readable by anyone who can write rules, since a rule can copy it into a payload; that is by design, so keep only secrets meant for rules in that bucket.
 

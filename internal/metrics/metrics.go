@@ -17,6 +17,7 @@ type Metrics struct {
 	messageProcessingBacklog prometheus.Gauge
 	ruleMatches              *prometheus.CounterVec
 	rulesActive              prometheus.Gauge
+	rulesRejected            prometheus.Gauge
 	actionsTotal             *prometheus.CounterVec
 	actionsByType            *prometheus.CounterVec
 	actionPublishFailures    prometheus.Counter
@@ -100,6 +101,12 @@ func NewMetrics(registry *prometheus.Registry) (*Metrics, error) {
 			prometheus.GaugeOpts{
 				Name: "rules_active",
 				Help: "Number of active rules",
+			},
+		),
+		rulesRejected: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "rules_rejected",
+				Help: "Number of keys in the KV rule bucket whose newest version was refused",
 			},
 		),
 		actionsTotal: prometheus.NewCounterVec(
@@ -334,6 +341,7 @@ func NewMetrics(registry *prometheus.Registry) (*Metrics, error) {
 		m.messageProcessingBacklog,
 		m.ruleMatches,
 		m.rulesActive,
+		m.rulesRejected,
 		m.actionsTotal,
 		m.actionsByType,
 		m.actionPublishFailures,
@@ -394,6 +402,10 @@ func (m *Metrics) IncRuleMatches(trigger string) {
 
 func (m *Metrics) SetRulesActive(count float64) {
 	m.rulesActive.Set(count)
+}
+
+func (m *Metrics) SetRulesRejected(count float64) {
+	m.rulesRejected.Set(count)
 }
 
 func (m *Metrics) IncActionsTotal(status string) {

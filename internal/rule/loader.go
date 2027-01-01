@@ -172,6 +172,10 @@ func (l *Loader) ParseAndValidateYAML(data []byte, source string) ([]Rule, error
 		}
 	}
 
+	if err := checkStrict(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+
 	// Expand environment variables before validation
 	for i := range rules {
 		if err := l.expandEnvironmentVariables(&rules[i], source, i); err != nil {
@@ -225,9 +229,8 @@ func ruleLabel(i int, r *Rule) string {
 	return fmt.Sprintf("rule %d (%q)", i, r.Name)
 }
 
-// rejectDebounce refuses the former name of the `throttle` block. The YAML
-// parser ignores unknown keys, so without this an old rule would load and run
-// with no throttle at all.
+// rejectDebounce refuses the former name of the `throttle` block. checkStrict
+// would call it an unknown key; this says what to write instead.
 func rejectDebounce(r *Rule) error {
 	var location string
 	switch {

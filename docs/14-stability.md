@@ -12,7 +12,7 @@ From v1.0.0, `rule-router`, `nats-auth-manager` and `rule-cli` follow semantic v
 - **A major release can break a surface**, and the CHANGELOG says how to migrate.
 - **A security fix can break a surface in any release.** The CHANGELOG says so at the top of that release.
 
-Upgrade the router before you use a new rule field. The rule parser ignores fields it does not know, so an older router loads the rule and runs it without the new part.
+Upgrade the router before you use a new rule field. An older router refuses a rule with a field it does not know, because running it without that part could do the wrong thing.
 
 ---
 

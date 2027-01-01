@@ -127,7 +127,7 @@ Both NATS triggers and NATS actions accept an optional `mode: jetstream | core`:
 
 ### Throttle (leading & trailing)
 
-The YAML block is `throttle` on triggers and actions; the former name `debounce` is parsed only so `loader.go::rejectDebounce` can refuse it (unknown YAML keys are ignored, so dropping the field would silently remove the throttle). `ThrottleConfig.Mode` is `leading` (default) or `trailing`.
+The YAML block is `throttle` on triggers and actions; the former name `debounce` is parsed only so `loader.go::rejectDebounce` can refuse it with a message that says what to write (`checkStrict` refuses every other unknown key, for the router as well as `rule-cli`). `ThrottleConfig.Mode` is `leading` (default) or `trailing`.
 
 - **Leading** is the original behavior: `Processor.evaluateRules` calls `ThrottleManager.Claim` and drops the message inline. Every execution site must call `Action.ReleaseThrottle()` when an action fails, or the open window suppresses the message's own redelivery (test-pinned by `TestProcessMessage_FailedActionReleasesThrottle`).
 - **Trailing** is actions-only (rejected on triggers and with `request: true` in `validateThrottleConfig`/`validateNATSAction`). The Processor stays pure: it never sleeps, times, or publishes. `evaluateRules` routes a trailing rule's actions into `Outcome.Deferred` as one `DeferredBatch`, and `internal/deferred.Coalescer` does the holding — replace-on-submit, fixed window from first submit (not reset-on-each), flush-on-Stop.

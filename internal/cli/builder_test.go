@@ -58,9 +58,6 @@ func build(t *testing.T, answers ...string) rule.Rule {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if err := rule.CheckStrict(out); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
 	return rules[0]
 }
 

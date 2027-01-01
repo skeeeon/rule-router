@@ -68,9 +68,6 @@ func (t *Tester) Lint(rulesDir string) error {
 			return nil
 		}
 		_, err = loader.LoadFromFile(path)
-		if err == nil {
-			err = checkStrictFile(path)
-		}
 		if err != nil {
 			fmt.Printf("✖ FAIL: %s\n  Error: %v\n", path, err)
 			failed = true
@@ -88,15 +85,6 @@ func (t *Tester) Lint(rulesDir string) error {
 	}
 	fmt.Println("\nLinting complete. All files are valid.")
 	return nil
-}
-
-// checkStrictFile runs the checks the loader leaves out; see rule.CheckStrict.
-func checkStrictFile(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return rule.CheckStrict(data)
 }
 
 // Scaffold runs the scaffold mode, generating a test directory for a rule file.

@@ -11,6 +11,7 @@ func (m *Metrics) IncMessagesTotal(status string)                               
 func (m *Metrics) SetMessageProcessingBacklog(count float64)                       {}
 func (m *Metrics) IncRuleMatches(trigger string)                                   {}
 func (m *Metrics) SetRulesActive(count float64)                                    {}
+func (m *Metrics) SetRulesRejected(count float64)                                  {}
 func (m *Metrics) IncActionsTotal(status string)                                   {}
 func (m *Metrics) IncActionsByType(actionType string)                              {}
 func (m *Metrics) IncActionPublishFailures()                                       {}

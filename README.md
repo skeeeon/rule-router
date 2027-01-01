@@ -347,6 +347,7 @@ All features expose a shared Prometheus metrics endpoint (default `:2112`). The 
 *   `rule_matches_total`: Total number of times any rule has matched.
 *   `actions_total`: Total actions executed by status.
 *   `rules_active`: Number of rules currently loaded.
+*   `rules_rejected`: Number of KV rule keys whose newest version was refused.
 
 **Array Operations** (the `rule_file` label carries the action type, `nats` or `http`):
 *   `foreach_iterations_total{rule_file="..."}`: Array elements visited in forEach operations.

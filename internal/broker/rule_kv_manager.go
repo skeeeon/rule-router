@@ -40,6 +40,7 @@ type RuleKVManager struct {
 	rulesLoader         *rule.Loader
 	logger              *logger.Logger
 	currentRules        map[string][]rule.Rule // KV key → parsed rules
+	rejected            map[string]bool        // KV keys whose newest version was refused
 	scheduleRebuildFunc func([]*rule.Rule)     // optional: called when schedule rules change
 	coreRebuildFunc     func([]*rule.Rule)     // optional: called when core-transport (reply/mode:core) rules change
 	mu                  sync.Mutex
@@ -73,6 +74,7 @@ func NewRuleKVManager(
 		rulesLoader:   rulesLoader,
 		logger:        log.With("component", "rule-kv-manager"),
 		currentRules:  make(map[string][]rule.Rule),
+		rejected:      make(map[string]bool),
 		ready:         make(chan struct{}),
 	}
 }
@@ -284,8 +286,8 @@ func (m *RuleKVManager) handleRulePut(key string, value []byte, revision uint64)
 	// Parse and validate the YAML rule definition
 	rules, err := m.rulesLoader.ParseAndValidateYAML(value, key)
 	if err != nil {
-		m.logger.Error("failed to parse rules from KV, keeping previous rules for this key",
-			"key", key, "revision", revision, "error", err)
+		m.logger.Error("rules from KV are invalid, rejecting all rules for this key",
+			"key", key, "revision", revision, "stillRunning", m.reject(key), "error", err)
 		return
 	}
 
@@ -298,9 +300,10 @@ func (m *RuleKVManager) handleRulePut(key string, value []byte, revision uint64)
 	// Validate that all rule subjects have corresponding streams
 	resolver := m.broker.StreamResolver()
 	if streamErrs := resolver.ValidateRulesHaveStreams(rules); len(streamErrs) > 0 {
+		stillRunning := m.reject(key)
 		for _, e := range streamErrs {
 			m.logger.Error("stream validation failed, rejecting all rules for this key",
-				"key", key, "revision", revision, "error", e)
+				"key", key, "revision", revision, "stillRunning", stillRunning, "error", e)
 		}
 		return
 	}
@@ -320,6 +323,7 @@ func (m *RuleKVManager) handleRulePut(key string, value []byte, revision uint64)
 	prevHadCore := m.hasCoreRules(m.currentRules[key])
 	prevHadSchedule := m.hasScheduleRules(m.currentRules[key])
 	m.currentRules[key] = rules
+	m.setRejected(key, false)
 	scheduleRules, coreRules := m.pushRulesToProcessor()
 
 	newSubjects := m.collectNATSTriggerSubjects(rules)
@@ -367,9 +371,35 @@ func (m *RuleKVManager) handleRulePut(key string, value []byte, revision uint64)
 		"key", key, "ruleCount", len(rules), "revision", revision)
 }
 
+// reject records that a key's newest version was refused, and says what still
+// runs for it. Only this process remembers a previous version: after a restart
+// the bucket has just the refused one, and the key runs nothing.
+func (m *RuleKVManager) reject(key string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setRejected(key, true)
+	if len(m.currentRules[key]) > 0 {
+		return "the previous version"
+	}
+	return "nothing"
+}
+
+// setRejected updates the rules_rejected metric. Must be called while holding m.mu.
+func (m *RuleKVManager) setRejected(key string, rejected bool) {
+	if rejected {
+		m.rejected[key] = true
+	} else {
+		delete(m.rejected, key)
+	}
+	if m.broker != nil && m.broker.metrics != nil {
+		m.broker.metrics.SetRulesRejected(float64(len(m.rejected)))
+	}
+}
+
 // handleRuleDelete processes a KV delete event (rule removed).
 func (m *RuleKVManager) handleRuleDelete(key string) {
 	m.mu.Lock()
+	m.setRejected(key, false)
 
 	oldRules, existed := m.currentRules[key]
 	if !existed {

@@ -14,7 +14,7 @@ This tool streamlines the developer workflow by providing both rapid, template-b
 *   **Multi-Rule File Support**: Scaffold, test, and check rules in files containing multiple rules with per-rule test directories.
 *   **Full `forEach` Support**: Intelligently scaffolds, tests, and validates rules that use `forEach` for batch processing, including multi-action output validation.
 *   **Primitive Message Support**: Test rules with strings, numbers, and arrays at the root.
-*   **Linting**: Quickly validate the YAML syntax and structure of all rule files, including misspelled keys the router would ignore.
+*   **Linting**: Quickly validate the YAML syntax and structure of all rule files, with the checks the router makes, including misspelled keys.
 *   **Batch Testing**: Run a full suite of tests for your entire ruleset.
 *   **Dependency Mocking**: Isolate your tests by providing mock data for NATS KV stores, mock timestamps for time-based rules, and mock signature verification results.
 *   **CI/CD Friendly**: Multiple output formats (human-readable or JSON) for easy integration.
@@ -207,10 +207,10 @@ rule-cli test --rules ./rules --output=json
 
 ### `lint` Command
 
-Validate all rule files. `lint` is stricter than the router: it also fails on mistakes the router loads without complaint, which leave a rule behaving differently from how it reads:
+Validate all rule files with the checks the router makes when it loads them. Besides invalid rules, they refuse mistakes that would leave a rule behaving differently from how it reads:
 
-- a misspelled or unknown key, such as `condtions:`, which leaves the rule with no conditions
-- `recent` without a unit (`300` instead of `"5m"`), and `in` or `not_in` with a single value instead of a list; `recent` and `in` can then never match, and `not_in` always does
+- a misspelled or unknown key, such as `condtions:`, which would leave the rule with no conditions
+- `recent` without a unit (`300` instead of `"5m"`), and `in` or `not_in` with a single value instead of a list; `recent` and `in` could then never match, and `not_in` always would
 
 ```bash
 # Lint all rules in the 'rules' directory
